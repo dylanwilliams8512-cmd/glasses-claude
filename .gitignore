@@ -1,0 +1,12 @@
+# Secrets: the API key is entered in the app (stored in the iOS Keychain) or exported in the shell for the live test.
+.env
+*.secrets
+Secrets.xcconfig
+
+# Build output
+.build/
+DerivedData/
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+.swiftpm/
+*.xcodeproj/

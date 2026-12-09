@@ -1,0 +1,90 @@
+import GlassesCore
+import MWDATCore
+import MWDATMockDevice
+import XCTest
+@testable import GlassesClaude
+
+// Runs the real GlassesLink against Meta's simulated glasses (MockDeviceKit). Needs macOS + the iOS
+// simulator. Meta issue #331: mock photo delivery is empty on the iOS 27 simulator, so run on iOS 26.
+
+@MainActor
+final class MockGlassesTests: XCTestCase {
+    private var glasses: MockGlasses?
+
+    override func setUp() async throws {
+        try await super.setUp()
+        try? Wearables.configure()
+        MockDeviceKit.shared.enable()
+        let device = try MockDeviceKit.shared.pairGlasses(model: .rayBanMeta)
+        glasses = device
+        device.powerOn()
+        device.unfold()
+        device.don()
+
+        // 1x1 PNG as the photo the mock camera returns.
+        let png = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("mock-photo.png")
+        try png.write(to: url)
+        device.services.camera.setCapturedImage(fileURL: url)
+    }
+
+    override func tearDown() async throws {
+        await MockDeviceKit.shared.disable()
+        glasses = nil
+        try await super.tearDown()
+    }
+
+    private func waitFor(_ what: String, timeout: TimeInterval = 20, _ condition: () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() {
+            if Date() > deadline { XCTFail("timed out waiting for \(what)"); throw CancellationError() }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
+    func testConnectsAndTakesAPhoto() async throws {
+        let link = GlassesLink()
+        try await waitFor("device") { link.hasDevice }
+        await link.connect()
+        try await waitFor("ready") { link.status == .ready }
+
+        let image = try await GlassesCamera(link: link).capturePhoto()
+        XCTAssertEqual(image.mediaType, "image/jpeg")
+        XCTAssertFalse(image.data.isEmpty)
+    }
+
+    func testDoubleTapTriggersAnAsk() async throws {
+        let link = GlassesLink()
+        var triggers = 0
+        link.onTrigger = { triggers += 1 }
+        try await waitFor("device") { link.hasDevice }
+        await link.connect()
+        try await waitFor("ready") { link.status == .ready }
+
+        glasses?.services.input.select(source: .captouch)
+        try await waitFor("trigger") { triggers == 1 }
+    }
+
+    func testFullAskThroughMockGlassesWithFakeBrain() async throws {
+        struct EchoBrain: ClaudeAsking {
+            func ask(question: String, image: ImageInput?, silent: Bool) async throws -> ClaudeAnswer {
+                ClaudeAnswer(text: "saw \(image?.data.isEmpty == false ? "a photo" : "nothing"): \(question)", model: nil, inputTokens: 0, outputTokens: 0)
+            }
+        }
+        struct Quiet: AnswerSpeaking { func speak(_ text: String, volume: Float) async throws {} }
+        struct NoMic: QuestionListening { func listenForQuestion() async throws -> String { "unused" } }
+
+        let link = GlassesLink()
+        try await waitFor("device") { link.hasDevice }
+        await link.connect()
+        try await waitFor("ready") { link.status == .ready }
+
+        let board = AnswerBoard()
+        let pipeline = AskPipeline(camera: GlassesCamera(link: link), listener: NoMic(), claude: EchoBrain(),
+                                   speaker: Quiet(), display: PhoneDisplay(board: board))
+        let outcome = await pipeline.run(.silent(question: "What is this?", whisper: false))
+        guard case .answered(let answer) = outcome else { return XCTFail("expected answer, got \(outcome)") }
+        XCTAssertEqual(answer.text, "saw a photo: What is this?")
+        XCTAssertEqual(board.text, "saw a photo: What is this?")
+    }
+}

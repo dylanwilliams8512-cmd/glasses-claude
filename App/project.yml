@@ -1,0 +1,53 @@
+# XcodeGen spec. On a Mac (or the macOS CI runner): `xcodegen generate` in this folder, then build.
+# The .xcodeproj itself is generated, not committed.
+name: GlassesClaude
+options:
+  bundleIdPrefix: com.example.glassesclaude
+  deploymentTarget:
+    iOS: "17.2"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    DEVELOPMENT_TEAM: ""   # set your Apple Team ID locally; never committed
+packages:
+  MetaWearables:
+    url: https://github.com/meta/meta-wearables-dat-ios
+    exactVersion: 1.1.0
+  GlassesCore:
+    path: ../Core
+targets:
+  GlassesClaude:
+    type: application
+    platform: iOS
+    sources: [GlassesClaude]
+    info:
+      path: GlassesClaude/Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.glassesclaude
+        INFOPLIST_FILE: GlassesClaude/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+    dependencies:
+      - package: GlassesCore
+      - package: MetaWearables
+        product: MWDATCore
+      - package: MetaWearables
+        product: MWDATCamera
+      - package: MetaWearables
+        product: MWDATInputs
+  GlassesClaudeTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [GlassesClaudeTests]
+    dependencies:
+      - target: GlassesClaude
+      - package: MetaWearables
+        product: MWDATMockDevice
+schemes:
+  GlassesClaude:
+    build:
+      targets:
+        GlassesClaude: all
+        GlassesClaudeTests: [test]
+    test:
+      targets: [GlassesClaudeTests]
