@@ -46,7 +46,7 @@ struct PhoneDisplay: AnswerDisplaying {
 @Observable
 @MainActor
 final class AppModel {
-    let settings = AppSettings()
+    var settings = AppSettings()
     let link = GlassesLink()
     let board = AnswerBoard()
     var stage: PipelineStage = .idle
