@@ -81,6 +81,9 @@ final class GlassesLink {
         let selector = AutoDeviceSelector(wearables: wearables)
         self.selector = selector
         status = wearables.registrationState == .registered ? .registered : .notRegistered
+        // The stream below reports changes; glasses paired before this link existed are only in
+        // the selector's current value.
+        hasDevice = selector.activeDevice != nil
         watchers.append(Task { [weak self] in
             for await state in wearables.registrationStateStream() {
                 guard let self else { return }
@@ -104,6 +107,12 @@ final class GlassesLink {
         } catch {
             status = .failed("Registration failed: \(error.localizedDescription)")
         }
+    }
+
+    /// What the SDK reports right now, for test failure messages and support.
+    var sdkSnapshot: String {
+        guard let wearables, let selector else { return "SDK not configured" }
+        return "registration=\(wearables.registrationState) devices=\(wearables.devices) active=\(String(describing: selector.activeDevice))"
     }
 
     /// Meta AI callbacks (registration, permissions). Ignored when the SDK isn't configured.

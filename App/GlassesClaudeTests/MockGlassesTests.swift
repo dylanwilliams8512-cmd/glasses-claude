@@ -43,19 +43,20 @@ final class MockGlassesTests: XCTestCase {
         try await super.tearDown()
     }
 
-    private func waitFor(_ what: String, timeout: TimeInterval = 20, _ condition: () -> Bool) async throws {
+    /// `what` is read at failure time, so it can report the SDK's state at that moment.
+    private func waitFor(_ what: @autoclosure () -> String, timeout: TimeInterval = 20, _ condition: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(timeout)
         while !condition() {
-            if Date() > deadline { XCTFail("timed out waiting for \(what)"); throw CancellationError() }
+            if Date() > deadline { XCTFail("timed out waiting for \(what())"); throw CancellationError() }
             try await Task.sleep(for: .milliseconds(100))
         }
     }
 
     func testConnectsAndTakesAPhoto() async throws {
         let link = GlassesLink(wearables: Wearables.shared)
-        try await waitFor("device") { link.hasDevice }
+        try await waitFor("device (\(link.sdkSnapshot))") { link.hasDevice }
         await link.connect()
-        try await waitFor("ready") { link.status == .ready }
+        try await waitFor("ready (status \(link.status); \(link.sdkSnapshot))") { link.status == .ready }
 
         let image = try await GlassesCamera(link: link).capturePhoto()
         XCTAssertEqual(image.mediaType, "image/jpeg")
@@ -66,9 +67,9 @@ final class MockGlassesTests: XCTestCase {
         let link = GlassesLink(wearables: Wearables.shared)
         var triggers = 0
         link.onTrigger = { triggers += 1 }
-        try await waitFor("device") { link.hasDevice }
+        try await waitFor("device (\(link.sdkSnapshot))") { link.hasDevice }
         await link.connect()
-        try await waitFor("ready") { link.status == .ready }
+        try await waitFor("ready (status \(link.status); \(link.sdkSnapshot))") { link.status == .ready }
 
         glasses?.services.input.select(source: .captouch)
         try await waitFor("trigger") { triggers == 1 }
@@ -84,9 +85,9 @@ final class MockGlassesTests: XCTestCase {
         struct NoMic: QuestionListening { func listenForQuestion() async throws -> String { "unused" } }
 
         let link = GlassesLink(wearables: Wearables.shared)
-        try await waitFor("device") { link.hasDevice }
+        try await waitFor("device (\(link.sdkSnapshot))") { link.hasDevice }
         await link.connect()
-        try await waitFor("ready") { link.status == .ready }
+        try await waitFor("ready (status \(link.status); \(link.sdkSnapshot))") { link.status == .ready }
 
         let board = AnswerBoard()
         let pipeline = AskPipeline(camera: GlassesCamera(link: link), listener: NoMic(), claude: EchoBrain(),
