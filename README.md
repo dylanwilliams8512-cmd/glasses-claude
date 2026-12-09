@@ -68,7 +68,7 @@ Needs Node 18+ and Claude Code logged in on that PC. On Windows PowerShell, set 
 
 ## Known risks to check on real glasses
 - **Installing on iOS 27:** SideStore (refreshes on the phone) was last reported working on iOS 26.5; nothing found for iOS 27. Fallback: AltStore with AltServer on the dorm PC, refreshing over Wi-Fi or a USB cable every 7 days.
-- **Transport:** the app uses Bluetooth Classic for camera frames, because Wi-Fi needs the Hotspot entitlement (paid Apple account only). Unverified on hardware.
+- **Transport:** Bluetooth Classic is the expected camera path, because the SoftAP Wi-Fi path needs the Hotspot entitlement (paid Apple account only). Even so, the app must declare the Wi-Fi keys (`NSLocalNetworkUsageDescription`, `NSBonjourServices` `_meta-datax._tcp`, `WiFiAwareServices`): MWDATCore 1.1.0 checks every link key in Info.plist and treats the glasses as unreachable (mock or real) when one is missing. The cost is one Local Network permission prompt. Unverified on hardware.
 - **Camera warm-up:** the camera is woken with a short stream, so the LED shows briefly at session start. After that, single photos only.
 - **Inputs after a photo:** per Meta's BirdSpotter, a photo drops the inputs capability. The app re-attaches it after every photo.
 - **Mic and photos:** photo first, then mic (issue #260). Mic released before the next photo.

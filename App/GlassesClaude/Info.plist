@@ -34,22 +34,36 @@
 		</dict>
 	</array>
 
-	<!-- DAT config. Developer Mode: MetaAppID 0 skips attestation (per Meta's getting-started guide). -->
+	<!-- DAT config. Developer Mode: MetaAppID 0 skips attestation (per Meta's getting-started guide).
+	     ClientToken and TeamID are left out entirely: the SDK logs "Partial attestation configuration
+	     detected" when they are present but empty. Add both together for a registered (non-dev) app. -->
 	<key>MWDAT</key>
 	<dict>
 		<key>AppLinkURLScheme</key>
 		<string>glassesclaude://</string>
 		<key>MetaAppID</key>
 		<string>0</string>
-		<key>ClientToken</key>
-		<string></string>
-		<key>TeamID</key>
-		<string>$(DEVELOPMENT_TEAM)</string>
 	</dict>
 
-	<!-- Transport: Bluetooth Classic for camera frames, because the Wi-Fi path needs the Hotspot
-	     entitlement, which a free Apple ID can't get. A paid account could switch to Wi-Fi by adding
-	     NSLocalNetworkUsageDescription + NSBonjourServices and the Hotspot entitlement. Unverified on hardware. -->
+	<!-- Link availability. MWDATCore 1.1.0 checks every key below (strings in the SDK binary, e.g.
+	     "NSBonjourServices must be present and non-empty") and treats the glasses as unreachable,
+	     mock or real, when one is missing. Bluetooth Classic is still the expected camera path on a
+	     free Apple ID (the SoftAP Wi-Fi path needs the paid Hotspot entitlement), but the Wi-Fi keys
+	     must be declared regardless. Side effect: iOS asks once for Local Network permission. -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Connects to your Meta glasses over Wi-Fi.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_meta-datax._tcp</string>
+	</array>
+	<key>WiFiAwareServices</key>
+	<dict>
+		<key>_meta-datax._tcp</key>
+		<dict>
+			<key>Subscribable</key>
+			<true/>
+		</dict>
+	</dict>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>bluetooth-central</string>
