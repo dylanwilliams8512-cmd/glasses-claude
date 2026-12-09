@@ -50,8 +50,10 @@ final class GlassesLink {
     /// Called on a touchpad double tap or a capture button press.
     @ObservationIgnored var onTrigger: (() -> Void)?
 
-    @ObservationIgnored private let wearables: WearablesInterface
-    @ObservationIgnored private let selector: AutoDeviceSelector
+    // Both nil when the SDK failed to configure: then nothing here may touch `Wearables.shared`,
+    // which traps ("Call configure() before attempting to access Wearables!").
+    @ObservationIgnored private let wearables: WearablesInterface?
+    @ObservationIgnored private let selector: AutoDeviceSelector?
     @ObservationIgnored private var session: DeviceSession?
     @ObservationIgnored private var camera: MWDATCamera.Camera?
     @ObservationIgnored private var inputs: Inputs?
@@ -66,9 +68,18 @@ final class GlassesLink {
 
     static let photoTimeout: Duration = .seconds(15)
 
-    init(wearables: WearablesInterface = Wearables.shared) {
+    /// A link that can never connect, for when `Wearables.configure()` failed. Says why in `status`.
+    init(unavailable reason: String) {
+        wearables = nil
+        selector = nil
+        status = .failed(reason)
+    }
+
+    /// Pass `Wearables.shared` only after `Wearables.configure()` succeeded.
+    init(wearables: WearablesInterface) {
         self.wearables = wearables
-        self.selector = AutoDeviceSelector(wearables: wearables)
+        let selector = AutoDeviceSelector(wearables: wearables)
+        self.selector = selector
         status = wearables.registrationState == .registered ? .registered : .notRegistered
         watchers.append(Task { [weak self] in
             for await state in wearables.registrationStateStream() {
@@ -78,7 +89,6 @@ final class GlassesLink {
             }
         })
         watchers.append(Task { [weak self] in
-            guard let selector = self?.selector else { return }
             for await device in selector.activeDeviceStream() {
                 self?.hasDevice = device != nil
             }
@@ -88,6 +98,7 @@ final class GlassesLink {
     // MARK: Registration
 
     func register() async {
+        guard let wearables else { return }
         do {
             try await wearables.startRegistration()
         } catch {
@@ -95,10 +106,16 @@ final class GlassesLink {
         }
     }
 
+    /// Meta AI callbacks (registration, permissions). Ignored when the SDK isn't configured.
+    func handleUrl(_ url: URL) async {
+        guard let wearables else { return }
+        _ = try? await wearables.handleUrl(url)
+    }
+
     // MARK: Session
 
     func connect() async {
-        guard session == nil else { return }
+        guard session == nil, let wearables, let selector else { return }
         do {
             if try await wearables.checkPermissionStatus(.camera) != .granted {
                 guard try await wearables.requestPermission(.camera) == .granted else {

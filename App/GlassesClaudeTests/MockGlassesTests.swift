@@ -13,7 +13,16 @@ final class MockGlassesTests: XCTestCase {
 
     override func setUp() async throws {
         try await super.setUp()
-        try? Wearables.configure()
+        // Meta's documented order: configure, then enable the mock. A second test sees alreadyConfigured;
+        // anything else means the SDK can't run here, so stop before touching Wearables.shared (it traps).
+        do {
+            try Wearables.configure()
+        } catch {
+            if error != .alreadyConfigured {
+                XCTFail("Wearables.configure() failed in this simulator: \(error)")
+                throw error
+            }
+        }
         MockDeviceKit.shared.enable()
         let device = try MockDeviceKit.shared.pairGlasses(model: .rayBanMeta)
         glasses = device
@@ -43,7 +52,7 @@ final class MockGlassesTests: XCTestCase {
     }
 
     func testConnectsAndTakesAPhoto() async throws {
-        let link = GlassesLink()
+        let link = GlassesLink(wearables: Wearables.shared)
         try await waitFor("device") { link.hasDevice }
         await link.connect()
         try await waitFor("ready") { link.status == .ready }
@@ -54,7 +63,7 @@ final class MockGlassesTests: XCTestCase {
     }
 
     func testDoubleTapTriggersAnAsk() async throws {
-        let link = GlassesLink()
+        let link = GlassesLink(wearables: Wearables.shared)
         var triggers = 0
         link.onTrigger = { triggers += 1 }
         try await waitFor("device") { link.hasDevice }
@@ -74,7 +83,7 @@ final class MockGlassesTests: XCTestCase {
         struct Quiet: AnswerSpeaking { func speak(_ text: String, volume: Float) async throws {} }
         struct NoMic: QuestionListening { func listenForQuestion() async throws -> String { "unused" } }
 
-        let link = GlassesLink()
+        let link = GlassesLink(wearables: Wearables.shared)
         try await waitFor("device") { link.hasDevice }
         await link.connect()
         try await waitFor("ready") { link.status == .ready }

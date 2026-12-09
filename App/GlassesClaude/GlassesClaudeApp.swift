@@ -8,12 +8,25 @@ struct GlassesClaudeApp: App {
     @State private var model: AppModel
 
     init() {
-        do {
-            try Wearables.configure()
-        } catch {
-            NSLog("[GlassesClaude] Wearables.configure failed: \(error)")
+        let link: GlassesLink
+        if Self.isUnitTestHost {
+            // Unit tests configure the SDK themselves, then enable MockDeviceKit (Meta's documented
+            // order), so the host app must leave the SDK alone.
+            link = GlassesLink(unavailable: "Running as a test host.")
+        } else {
+            do {
+                try Wearables.configure()
+                link = GlassesLink(wearables: Wearables.shared)
+            } catch {
+                NSLog("[GlassesClaude] Wearables.configure failed: \(error)")
+                link = GlassesLink(unavailable: "Glasses SDK didn't start (\(error)). Reinstall the app or update Meta AI.")
+            }
         }
-        _model = State(wrappedValue: AppModel())
+        _model = State(wrappedValue: AppModel(link: link))
+    }
+
+    private static var isUnitTestHost: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     }
 
     var body: some Scene {
@@ -23,7 +36,7 @@ struct GlassesClaudeApp: App {
                     // Only Meta AI callbacks go to the SDK (pattern from Meta's samples).
                     guard let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
                           items.contains(where: { $0.name == "metaWearablesAction" }) else { return }
-                    Task { _ = try? await Wearables.shared.handleUrl(url) }
+                    Task { await model.link.handleUrl(url) }
                 }
         }
     }
@@ -47,7 +60,7 @@ struct PhoneDisplay: AnswerDisplaying {
 @MainActor
 final class AppModel {
     var settings = AppSettings()
-    let link = GlassesLink()
+    let link: GlassesLink
     let board = AnswerBoard()
     var stage: PipelineStage = .idle
     var silentQuestion = AskMode.defaultSilentQuestion
@@ -57,7 +70,8 @@ final class AppModel {
     @ObservationIgnored private var pipeline: AskPipeline?
     @ObservationIgnored private var pipelineKey = ""
 
-    init() {
+    init(link: GlassesLink) {
+        self.link = link
         link.onTrigger = { [weak self] in self?.ask() }
     }
 

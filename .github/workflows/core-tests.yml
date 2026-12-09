@@ -45,5 +45,9 @@ jobs:
         working-directory: App
         run: |
           DEST=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(dev["udid"] for rt,devs in d.items() if "iOS-26" in rt for dev in devs if dev["name"].startswith("iPhone")))')
+          # Ad-hoc sign ("-", no team) instead of not signing: an unsigned simulator app has no
+          # entitlements, so no keychain, which may be what makes Wearables.configure() fail.
+          # Skip crash-diagnostics collection: after a crash it sat 10 minutes on Mac time.
           xcodebuild test -project GlassesClaude.xcodeproj -scheme GlassesClaude \
-            -destination "id=$DEST" CODE_SIGNING_ALLOWED=NO
+            -destination "id=$DEST" -collect-test-diagnostics never \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=
