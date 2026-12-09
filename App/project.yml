@@ -39,6 +39,10 @@ targets:
     type: bundle.unit-test
     platform: iOS
     sources: [GlassesClaudeTests]
+    settings:
+      base:
+        # Code signing (even ad-hoc in CI) needs a plist; the test bundle has no hand-written one.
+        GENERATE_INFOPLIST_FILE: YES
     dependencies:
       - target: GlassesClaude
       - package: MetaWearables
