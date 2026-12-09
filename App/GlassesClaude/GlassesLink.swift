@@ -50,10 +50,11 @@ final class GlassesLink {
     /// Called on a touchpad double tap or a capture button press.
     @ObservationIgnored var onTrigger: (() -> Void)?
 
-    // Both nil when the SDK failed to configure: then nothing here may touch `Wearables.shared`,
+    // Nil when the SDK failed to configure: then nothing here may touch `Wearables.shared`,
     // which traps ("Call configure() before attempting to access Wearables!").
+    // No AutoDeviceSelector: in MockDeviceKit runs it reported no active device while the SDK
+    // listed a paired, registered device (CI run 8, 2026-12-09). We pick the device ourselves.
     @ObservationIgnored private let wearables: WearablesInterface?
-    @ObservationIgnored private let selector: AutoDeviceSelector?
     @ObservationIgnored private var session: DeviceSession?
     @ObservationIgnored private var camera: MWDATCamera.Camera?
     @ObservationIgnored private var inputs: Inputs?
@@ -71,19 +72,16 @@ final class GlassesLink {
     /// A link that can never connect, for when `Wearables.configure()` failed. Says why in `status`.
     init(unavailable reason: String) {
         wearables = nil
-        selector = nil
         status = .failed(reason)
     }
 
     /// Pass `Wearables.shared` only after `Wearables.configure()` succeeded.
     init(wearables: WearablesInterface) {
         self.wearables = wearables
-        let selector = AutoDeviceSelector(wearables: wearables)
-        self.selector = selector
         status = wearables.registrationState == .registered ? .registered : .notRegistered
         // The stream below reports changes; glasses paired before this link existed are only in
-        // the selector's current value.
-        hasDevice = selector.activeDevice != nil
+        // the current list.
+        hasDevice = !wearables.devices.isEmpty
         watchers.append(Task { [weak self] in
             for await state in wearables.registrationStateStream() {
                 guard let self else { return }
@@ -92,8 +90,8 @@ final class GlassesLink {
             }
         })
         watchers.append(Task { [weak self] in
-            for await device in selector.activeDeviceStream() {
-                self?.hasDevice = device != nil
+            for await devices in wearables.devicesStream() {
+                self?.hasDevice = !devices.isEmpty
             }
         })
     }
@@ -111,8 +109,18 @@ final class GlassesLink {
 
     /// What the SDK reports right now, for test failure messages and support.
     var sdkSnapshot: String {
-        guard let wearables, let selector else { return "SDK not configured" }
-        return "registration=\(wearables.registrationState) devices=\(wearables.devices) active=\(String(describing: selector.activeDevice))"
+        guard let wearables else { return "SDK not configured" }
+        let devices = wearables.devices.map { id in
+            "\(id):\(wearables.deviceForIdentifier(id).map { "\($0.linkState)" } ?? "gone")"
+        }
+        return "registration=\(wearables.registrationState) devices=\(devices) pick=\(String(describing: pickDevice()))"
+    }
+
+    /// Meta's documented AutoDeviceSelector rule, done here: first connected device, else the first one.
+    private func pickDevice() -> DeviceIdentifier? {
+        guard let wearables else { return nil }
+        let ids = wearables.devices
+        return ids.first { wearables.deviceForIdentifier($0)?.linkState == .connected } ?? ids.first
     }
 
     /// Meta AI callbacks (registration, permissions). Ignored when the SDK isn't configured.
@@ -124,7 +132,11 @@ final class GlassesLink {
     // MARK: Session
 
     func connect() async {
-        guard session == nil, let wearables, let selector else { return }
+        guard session == nil, let wearables else { return }
+        guard let device = pickDevice() else {
+            status = .failed("No glasses found. Pair them in the Meta AI app first.")
+            return
+        }
         do {
             if try await wearables.checkPermissionStatus(.camera) != .granted {
                 guard try await wearables.requestPermission(.camera) == .granted else {
@@ -132,7 +144,7 @@ final class GlassesLink {
                     return
                 }
             }
-            let newSession = try wearables.createSession(deviceSelector: selector)
+            let newSession = try wearables.createSession(deviceSelector: SpecificDeviceSelector(device: device))
             session = newSession
             newSession.statePublisher.listen { [weak self] state in
                 Task { @MainActor in self?.sessionChanged(state) }
