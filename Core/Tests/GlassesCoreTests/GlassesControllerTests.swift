@@ -200,6 +200,37 @@ final class GlassesControllerTests: XCTestCase {
         fake.becomeReady()
         XCTAssertEqual(controller.status, .ready)
         XCTAssertEqual(controller.lastInput, "inputs unavailable: no inputs")
+        XCTAssertEqual(controller.touchpad, .notListening("no inputs"))
+    }
+
+    /// The touchpad has its own state, apart from `status`: the camera (and the Ask button) can be
+    /// ready while a double tap wouldn't land.
+    func testTouchpadStateFollowsTheGlassesAndNeverGatesReady() async {
+        let controller = makeController()
+        XCTAssertEqual(controller.touchpad, .off)
+        await controller.connect()
+        XCTAssertEqual(controller.touchpad, .off, "nothing attached before the session starts")
+        fake.becomeReady()
+        XCTAssertEqual(controller.touchpad, .starting)
+        XCTAssertEqual(controller.status, .ready, "ready doesn't wait for the touchpad")
+
+        fake.send(.touchpad(.listening))
+        XCTAssertEqual(controller.touchpad, .listening)
+        fake.send(.touchpad(.notListening("it stopped responding")))
+        XCTAssertEqual(controller.touchpad, .notListening("it stopped responding"))
+        XCTAssertEqual(controller.status, .ready)
+
+        controller.disconnect()
+        XCTAssertEqual(controller.touchpad, .off)
+        fake.send(.touchpad(.listening))
+        XCTAssertEqual(controller.touchpad, .off, "late news from an ended session is ignored")
+    }
+
+    func testTouchpadGoesOffWhenTheSessionFails() async {
+        let controller = await readyController()
+        fake.send(.touchpad(.listening))
+        fake.send(.sessionError("gone"))
+        XCTAssertEqual(controller.touchpad, .off)
     }
 
     // MARK: Bug 2: connecting must end

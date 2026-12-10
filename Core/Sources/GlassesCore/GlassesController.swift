@@ -37,6 +37,17 @@ public enum GlassesInput: Sendable, Equatable {
     case other(String)
 }
 
+/// Whether a double tap on the glasses will land. Kept apart from `GlassesStatus` on purpose: the
+/// camera, and with it the in-app Ask button, can be ready while the touchpad isn't (not enabled for
+/// the app, no touchpad on this pair, or it stopped responding). Gating `.ready` on it would fail
+/// whole sessions over an optional capability (Meta's BirdSpotter treats inputs the same way).
+public enum TouchpadState: Equatable, Sendable {
+    case off
+    case starting
+    case listening
+    case notListening(String)
+}
+
 /// What the glasses report. The driver delivers these on the main actor through `onEvent`.
 public enum GlassesEvent: Sendable, Equatable {
     case registration(Bool)
@@ -56,6 +67,7 @@ public enum GlassesEvent: Sendable, Equatable {
     case photoError(String)
     case input(GlassesInput)
     case inputError(String)
+    case touchpad(TouchpadState)
 }
 
 /// The glasses as the controller needs them. One session at a time.
@@ -112,6 +124,8 @@ public final class GlassesController {
     public private(set) var isRegistered: Bool
     public private(set) var hasDevice: Bool
     public private(set) var lastInput = ""
+    /// Whether a double tap will land right now. `.off` outside a session.
+    public private(set) var touchpad: TouchpadState = .off
     /// Latest nonblocking warning from the glasses (e.g. "update suggested"), or empty.
     public private(set) var notice = ""
     /// Standing notice about the glasses themselves (e.g. firmware update required), or empty.
@@ -318,6 +332,10 @@ public final class GlassesController {
 
         case .inputError(let why):
             lastInput = "inputs error: \(why)"
+
+        case .touchpad(let state):
+            guard inSession else { return } // late news from a session we already ended
+            touchpad = state
         }
     }
 
@@ -343,11 +361,13 @@ public final class GlassesController {
             } catch {
                 return fail(Self.describe(error))
             }
+            touchpad = .starting
             do {
                 try driver.attachInputs()
             } catch {
                 // Not fatal: the in-app Ask button still works.
                 lastInput = "inputs unavailable: \(Self.describe(error))"
+                touchpad = .notListening(Self.describe(error))
             }
         case .paused:
             deadline?.cancel()
@@ -416,6 +436,7 @@ public final class GlassesController {
         deadline = nil
         unanswered.removeAll()
         recentRestarts.removeAll()
+        touchpad = .off
         failPendingPhoto(GlassesError.notReady)
         if hadSession { driver?.stopSession() }
     }

@@ -102,6 +102,7 @@ final class MockGlassesTests: XCTestCase {
         // Inputs come up after the camera; a tap before they're active goes nowhere.
         try await tapUntilTriggered(driver, { triggers }, "after ready")
         XCTAssertGreaterThanOrEqual(triggers, 1)
+        try await waitFor("touchpad listening (\(link.touchpad); \(driver.sdkSnapshot))") { link.touchpad == .listening }
     }
 
     /// A photo knocks the inputs capability out and the driver re-adds it (with the wake-up stream
@@ -120,6 +121,31 @@ final class MockGlassesTests: XCTestCase {
         // A photo can take the inputs down; the driver brings them back on its own.
         try await tapUntilTriggered(driver, { triggers }, "after a photo")
         XCTAssertGreaterThanOrEqual(triggers, 1)
+        try await waitFor("touchpad listening (\(link.touchpad); \(driver.sdkSnapshot))") { link.touchpad == .listening }
+    }
+
+    /// A single tap on the glasses pauses the session and another resumes it; the touchpad must
+    /// still trigger afterwards (on real glasses a resume can leave inputs dead). EXPLORATORY until
+    /// it has passed once: Meta doesn't document that the mock's `captouch.tap()` pauses a session.
+    /// Keep it out of any gating workflow until then.
+    func testPauseAndResumeKeepTheTouchpadWorking() async throws {
+        let driver = MetaGlassesDriver(wearables: Wearables.shared)
+        let link = GlassesController(driver: driver)
+        defer { link.disconnect() }
+        var triggers = 0
+        link.onTrigger = { triggers += 1 }
+        try await waitFor("device (\(driver.sdkSnapshot))") { link.hasDevice }
+        await link.connect()
+        try await waitFor("ready (status \(link.status); \(driver.sdkSnapshot))") { link.status == .ready }
+
+        glasses?.services.captouch.tap()
+        try await waitFor("paused (status \(link.status); \(driver.sdkSnapshot))") { link.status == .paused }
+        glasses?.services.captouch.tap()
+        try await waitFor("ready after resume (status \(link.status); \(driver.sdkSnapshot))") { link.status == .ready }
+
+        try await tapUntilTriggered(driver, { triggers }, "after pause and resume")
+        XCTAssertGreaterThanOrEqual(triggers, 1)
+        try await waitFor("touchpad listening (\(link.touchpad); \(driver.sdkSnapshot))") { link.touchpad == .listening }
     }
 
     func testFullAskThroughMockGlassesWithFakeBrain() async throws {

@@ -21,6 +21,9 @@ struct ContentView: View {
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
+                    if model.link.status == .ready || model.link.status == .paused {
+                        LabeledContent("Touchpad", value: touchpadText)
+                    }
                     if !model.link.lastInput.isEmpty {
                         LabeledContent("Last input", value: model.link.lastInput)
                     }
@@ -66,6 +69,15 @@ struct ContentView: View {
             .sheet(isPresented: $showSettings) {
                 SettingsView(settings: model.settings)
             }
+        }
+    }
+
+    private var touchpadText: String {
+        switch model.link.touchpad {
+        case .off: return "Off"
+        case .starting: return "Starting"
+        case .listening: return "Listening (double-tap to ask)"
+        case .notListening(let why): return "Not listening: \(why). Use the Ask button."
         }
     }
 

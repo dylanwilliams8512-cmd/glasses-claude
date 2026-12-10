@@ -70,6 +70,11 @@ final class MetaGlassesDriver: GlassesDriver {
     /// failure messages and for debugging on real glasses.
     private(set) var trail: [String] = []
 
+    /// Tells the controller whether a double tap will land. Reporting only: no decision here.
+    private func reportTouchpad(_ state: TouchpadState) {
+        onEvent?(.touchpad(state))
+    }
+
     private func note(_ event: String) {
         trail.append(event)
         if trail.count > 40 { trail.removeFirst(trail.count - 40) }
@@ -363,6 +368,7 @@ final class MetaGlassesDriver: GlassesDriver {
         } catch {
             note("inputs attach failed \(error)")
             onEvent?(.inputError("\(error)"))
+            reportTouchpad(.notListening("couldn't attach (\(error))"))
         }
     }
 
@@ -371,9 +377,11 @@ final class MetaGlassesDriver: GlassesDriver {
         let configuration = InputsConfiguration(sources: [.captouch, .captureButton], consumeBack: false)
         guard let attached = try session.addInputs(configuration: configuration) else {
             note("addInputs returned nil (session not started, or no inputs on this pair)")
+            reportTouchpad(.notListening("the glasses offered no touchpad input"))
             return
         }
         note("inputs attached")
+        reportTouchpad(.starting)
         inputs = attached
         inputsHasActivated = false
         inputsEnded = false
@@ -406,9 +414,14 @@ final class MetaGlassesDriver: GlassesDriver {
                     self.inputsHasActivated = true
                     // A late `.active` rescues inputs that hit an activation error, never ones a
                     // terminal error ended.
-                    if !self.inputsTerminated { self.inputsEnded = false }
+                    if !self.inputsTerminated {
+                        self.inputsEnded = false
+                        self.reportTouchpad(.listening)
+                    }
                     self.resetFailuresIfStillActive(attached)
-                case .inactive where self.inputsHasActivated: self.scheduleInputsRevival()
+                case .inactive where self.inputsHasActivated:
+                    self.reportTouchpad(.starting)
+                    self.scheduleInputsRevival()
                 default: break
                 }
             }
@@ -422,7 +435,9 @@ final class MetaGlassesDriver: GlassesDriver {
                 guard let self, self.inputs === attached else { return }
                 self.note("inputs error \(why)")
                 self.onEvent?(.inputError(why))
-                if Self.activationErrors.contains(error) {
+                if let why = Self.permanentReasons[error] {
+                    self.reportTouchpad(.notListening(why))
+                } else if Self.activationErrors.contains(error) {
                     self.inputsDied(attached, terminal: false)
                 } else if Self.terminalErrors.contains(error) {
                     self.inputsDied(attached, terminal: true)
@@ -432,6 +447,10 @@ final class MetaGlassesDriver: GlassesDriver {
     }
 
     private static let activationErrors: Set<InputsError> = [.activationTimeout, .activationFailed]
+    private static let permanentReasons: [InputsError: String] = [
+        .permissionDenied: "touchpad input isn't enabled for this app (Wearables Developer Center)",
+        .capabilityUnavailable: "these glasses don't offer touchpad input",
+    ]
     private static let terminalErrors: Set<InputsError> = [.connectionClosed, .deviceDisconnected, .communicationError]
 
     /// Counts one failure of `attached` (once per attach) and re-attaches under the cap.
@@ -449,9 +468,11 @@ final class MetaGlassesDriver: GlassesDriver {
         inputsEnded = true
         inputsFailures += 1
         if inputsFailures <= Self.maxInputsFailures {
+            reportTouchpad(.starting)
             scheduleInputsRevival()
         } else {
             note("inputs failed \(inputsFailures) times in a row; waiting for a new stream or photo")
+            reportTouchpad(.notListening("it stopped responding"))
         }
     }
 
@@ -507,6 +528,7 @@ final class MetaGlassesDriver: GlassesDriver {
                 if dead.state == .active, !self.inputsTerminated {
                     self.inputsEnded = false
                     self.resetFailuresIfStillActive(dead)
+                    self.reportTouchpad(.listening)
                 }
                 return
             }

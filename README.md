@@ -60,7 +60,7 @@ Needs Node 18+ and Claude Code logged in on that PC. On Windows PowerShell, set 
 | Piece | State |
 |---|---|
 | Relay server | **Working.** 14/14 tests. Live through real Claude Code: ~3.8 s per photo question; reads outside the photo folder are blocked. |
-| Swift core (RelayClient, ClaudeClient, pipeline, cost, GlassesController) | **Compiled and tested** on Swift 6.4.3 (WSL Ubuntu) and in CI: 76 tests, 0 failures (2 live tests skipped unless enabled). |
+| Swift core (RelayClient, ClaudeClient, pipeline, cost, GlassesController) | **Compiled and tested** on Swift 6.4.3 (WSL Ubuntu) and in CI: 79 tests, 0 failures (2 live tests skipped unless enabled). |
 | Full chain, minus glasses | **Working.** Swift pipeline, then relay, then real Claude Code, then answer: 4.3 s (`RelayClientTests.testLiveRelayFullPipeline`). |
 | iPhone app (`App/`) | **Compiles** on GitHub's macOS runner (Xcode 26.6, iOS simulator), every push. Not yet run on a phone. |
 | MockDeviceKit tests (`App/GlassesClaudeTests`) | **Mock glasses connect** since 2026-12-10 (fix 49ae0c3: XcodeGen's `info:` block had been regenerating Info.plist, so the app never shipped its MWDAT config). Run by the `mock-diagnostics` workflow on `App/**` pushes; not yet back in the main `tests` workflow. Camera/photo path in progress. |
