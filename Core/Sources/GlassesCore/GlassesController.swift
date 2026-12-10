@@ -10,11 +10,13 @@ import Observation
 //   Warnings Meta calls nonblocking (e.g. dwaOutOfStuRange) are shown, not fatal.
 // - Connecting has a deadline and can be cancelled; a cancelled attempt never starts a session.
 // - A session paused on the glasses (single tap) shows as paused; a photo fails fast instead of
-//   waiting out the photo timeout. When stills drop out, the camera is restarted.
+//   waiting out the photo timeout. When stills drop out, the camera is restarted (at most
+//   `maxRestartsPerMinute` times, then the session fails instead of looping).
 // - A late `.stopped` or a registration change never overwrites a failure message.
 // - A photo (or photo error) for an earlier, timed-out request never answers a newer one. This is
 //   decided by counting unanswered requests, not by timestamps: whose clock
-//   `PhotoCaptureData.timestamp` uses is undocumented.
+//   `PhotoCaptureData.timestamp` uses is undocumented. If a request is never answered, the count
+//   resets after the next timeout, so it costs one ask, not every ask.
 
 public enum GlassesStatus: Equatable, Sendable {
     case notRegistered, registered, connecting, ready, paused, stopped
@@ -132,6 +134,14 @@ public final class GlassesController {
     /// When each photo request still waiting for an answer from the glasses was sent, oldest first.
     /// Includes requests that already timed out on our side.
     @ObservationIgnored private var unanswered: [Date] = []
+    /// Set when an answer was dropped as "late" while a capture waited. If that capture then times
+    /// out, the drop was probably wrong (an old request the glasses never answered), so the queue
+    /// is cleared: falling out of step costs one ask, not every ask.
+    @ObservationIgnored private var droppedDuringPending = false
+    /// When the camera was restarted recently; too many in a short time fails the session instead
+    /// of restarting forever.
+    @ObservationIgnored private var recentRestarts: [Date] = []
+    public static let maxRestartsPerMinute = 3
 
     private struct PendingPhoto {
         let id: Int
@@ -225,9 +235,10 @@ public final class GlassesController {
             let timeout = Task { [weak self] in
                 try? await Task.sleep(for: timeoutAfter)
                 guard !Task.isCancelled else { return }
-                self?.resolvePhoto(id: id, with: .failure(GlassesError.photoTimedOut))
+                self?.photoTimedOut(id: id)
             }
             pending = PendingPhoto(id: id, continuation: continuation, timeout: timeout)
+            droppedDuringPending = false
             unanswered.append(now())
             driver.capturePhoto()
         }
@@ -255,6 +266,7 @@ public final class GlassesController {
             fail(why)
 
         case .sessionWarning(let why):
+            guard inSession else { return }
             notice = why
 
         case .photoReady:
@@ -349,11 +361,30 @@ public final class GlassesController {
         unanswered.removeAll { $0 < cutoff }
         guard !unanswered.isEmpty else { return pending != nil }
         unanswered.removeFirst()
-        return unanswered.isEmpty
+        if unanswered.isEmpty { return true }
+        if pending != nil { droppedDuringPending = true }
+        return false
+    }
+
+    private func photoTimedOut(id: Int) {
+        guard let waiting = pending, waiting.id == id else { return }
+        if droppedDuringPending {
+            // The answer we dropped was probably this request's own: an older request was never
+            // answered. Start counting afresh.
+            unanswered.removeAll()
+        }
+        resolvePhoto(id: id, with: .failure(GlassesError.photoTimedOut))
     }
 
     private func restartCamera() {
         guard let driver, cameraAttached else { return }
+        let minuteAgo = now().addingTimeInterval(-60)
+        recentRestarts.removeAll { $0 < minuteAgo }
+        guard recentRestarts.count < Self.maxRestartsPerMinute else {
+            return fail("The glasses camera keeps dropping out. End the session, check the glasses, "
+                + "then start again.")
+        }
+        recentRestarts.append(now())
         do {
             try driver.restartCamera()
         } catch {
@@ -375,6 +406,7 @@ public final class GlassesController {
         deadline?.cancel()
         deadline = nil
         unanswered.removeAll()
+        recentRestarts.removeAll()
         failPendingPhoto(GlassesError.notReady)
         if hadSession { driver?.stopSession() }
     }

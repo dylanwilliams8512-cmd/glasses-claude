@@ -420,6 +420,30 @@ final class GlassesControllerTests: XCTestCase {
         XCTAssertEqual(bytes, Data([0xDD]))
     }
 
+    /// Review 3: request A is never answered; B's photo gets taken for A's late answer and B times
+    /// out. That must reset the count so C, asked right after, works.
+    func testNeverAnsweredRequestCostsOneAskNotEvery() async throws {
+        let controller = await readyController(photoTimeout: .milliseconds(50))
+        await timeOutOneCapture(controller) // A: never answered
+
+        let b = Task { try await controller.capturePhoto() }
+        try await waitUntil("B request") { fake.count("capturePhoto") == 2 }
+        fake.send(.photo(Data([0xB0]))) // really B's, but read as A's late answer
+        do {
+            _ = try await b.value
+            XCTFail("expected B to time out")
+        } catch {
+            XCTAssertEqual(error as? GlassesError, .photoTimedOut)
+        }
+
+        clock.now = clock.now.addingTimeInterval(1) // well inside the 30 s window
+        let c = Task { try await controller.capturePhoto() }
+        try await waitUntil("C request") { fake.count("capturePhoto") == 3 }
+        fake.send(.photo(Data([0xC0])))
+        let bytes = try await c.value
+        XCTAssertEqual(bytes, Data([0xC0]))
+    }
+
     func testPhotoWithNoRequestIsIgnored() async throws {
         let controller = await readyController()
         fake.send(.photo(Data([9])))
@@ -473,6 +497,39 @@ final class GlassesControllerTests: XCTestCase {
             if case .failed = controller.status { return true }
             return false
         }
+    }
+
+    /// Review 3: if stopping the wake-up stream also takes stills down, restarts would loop forever
+    /// (each one re-arming the deadline). Too many in a minute fails the session instead.
+    func testCameraFlappingFailsInsteadOfLooping() async {
+        let controller = await readyController()
+        for _ in 0..<GlassesController.maxRestartsPerMinute {
+            fake.send(.photoStopped)
+            fake.send(.photoReady)
+        }
+        XCTAssertEqual(controller.status, .ready)
+        XCTAssertEqual(fake.count("restartCamera"), GlassesController.maxRestartsPerMinute)
+        fake.send(.photoStopped)
+        guard case .failed(let why) = controller.status else { return XCTFail("expected failure") }
+        XCTAssertTrue(why.contains("keeps dropping out"), why)
+        XCTAssertEqual(fake.count("restartCamera"), GlassesController.maxRestartsPerMinute)
+    }
+
+    func testRestartsSpreadOverTimeAreFine() async {
+        let controller = await readyController()
+        for _ in 0..<(GlassesController.maxRestartsPerMinute + 2) {
+            fake.send(.photoStopped)
+            fake.send(.photoReady)
+            clock.now = clock.now.addingTimeInterval(30)
+        }
+        XCTAssertEqual(controller.status, .ready)
+    }
+
+    func testWarningAfterTheSessionEndedIsIgnored() async {
+        let controller = await readyController()
+        controller.disconnect()
+        fake.send(.sessionWarning("late"))
+        XCTAssertEqual(controller.notice, "")
     }
 
     func testCameraRestartFailureEndsTheSession() async {
