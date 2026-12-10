@@ -3,7 +3,6 @@ import Foundation
 import MWDATCamera
 import MWDATCore
 import MWDATInputs
-import UIKit
 
 // Meta's SDK behind GlassesCore's `GlassesDriver`. This file only translates: SDK calls out, SDK
 // callbacks in as `GlassesEvent`s. Every decision (states, timeouts, pause, failures, stale photos)
@@ -59,11 +58,7 @@ final class MetaGlassesDriver: GlassesDriver {
     /// (Meta's inputs skill: the stream ends but the capability stays attached). Only a fresh
     /// attach clears it, so listener ordering can't wipe it.
     private var inputsTerminated = false
-    /// When the app last came to the foreground (phone clock only). Taps queued while iOS had the
-    /// app suspended flush right after this.
-    private var foregroundedAt = Date.distantPast
-    private var foregroundObserver: (any NSObjectProtocol)?
-    private static let foregroundFlushWindow: TimeInterval = 0.5
+
     /// A still was asked for and hasn't arrived or failed yet.
     private var photoPending = false
     private let sessionTokens = ListenerTokenBag()
@@ -85,11 +80,6 @@ final class MetaGlassesDriver: GlassesDriver {
         self.wearables = wearables
         let selector = AutoDeviceSelector(wearables: wearables)
         self.selector = selector
-        foregroundObserver = NotificationCenter.default.addObserver(
-            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.foregroundedAt = Date() }
-        }
         watchers.append(Task { [weak self] in
             for await state in wearables.registrationStateStream() {
                 guard let self else { return }
@@ -393,10 +383,10 @@ final class MetaGlassesDriver: GlassesDriver {
                 guard let self, self.inputs === attached else { return }
                 self.note("input \(event)")
                 self.inputsFailures = 0 // delivered an event: these inputs work
-                if Date().timeIntervalSince(self.foregroundedAt) < Self.foregroundFlushWindow {
-                    self.note("input dropped: arrived as the app came back (likely queued)")
-                    continue
-                }
+                // No stale-tap filter: the app runs in the background (Bluetooth and audio modes),
+                // so a suspended-app backlog isn't expected, and comparing the glasses' timestamp
+                // clock with the phone's could eat every tap. The trail keeps the raw timestamps;
+                // decide from a real-glasses run.
                 self.onEvent?(.input(Self.input(event)))
             }
             // The stream ended on its own (a terminal error): the capability is a zombie.
@@ -447,8 +437,14 @@ final class MetaGlassesDriver: GlassesDriver {
     /// Counts one failure of `attached` (once per attach) and re-attaches under the cap.
     private func inputsDied(_ attached: Inputs, terminal: Bool) {
         guard inputs === attached else { return }
+        let newlyTerminated = terminal && !inputsTerminated
         if terminal { inputsTerminated = true }
-        guard !inputsEnded else { return }
+        guard !inputsEnded else {
+            // Already counted for this attach, but a terminal error after an activation error the
+            // revival kept (inputs had come up after all) still has to be repaired.
+            if newlyTerminated { scheduleInputsRevival() }
+            return
+        }
         inputsEnded = true
         inputsFailures += 1
         if inputsFailures <= Self.maxInputsFailures {
@@ -505,6 +501,12 @@ final class MetaGlassesDriver: GlassesDriver {
                 || dead.state == .inactive
             guard surelyDead else {
                 self.note("inputs \(dead.state), not dead; keeping them")
+                // An activation error that reached us after `.active`: the inputs work, so they
+                // must not stay flagged as failed (that hid them from taps and from later repairs).
+                if dead.state == .active, !self.inputsTerminated {
+                    self.inputsEnded = false
+                    self.resetFailuresIfStillActive(dead)
+                }
                 return
             }
             self.note("inputs went quiet; attaching again")
