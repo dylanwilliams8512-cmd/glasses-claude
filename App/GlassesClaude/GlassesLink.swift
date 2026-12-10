@@ -39,6 +39,9 @@ final class MetaGlassesDriver: GlassesDriver {
     private var inputs: Inputs?
     private var inputsDrain: Task<Void, Never>?
     private var streamReleased = false
+    /// The controller asked for inputs; they attach at the first `.streaming` (see attachInputs).
+    private var inputsWanted = false
+    private var hasStreamed = false
     private let sessionTokens = ListenerTokenBag()
     private let cameraTokens = ListenerTokenBag()
     private let inputTokens = ListenerTokenBag()
@@ -183,6 +186,8 @@ final class MetaGlassesDriver: GlassesDriver {
         camera = nil
         session = nil
         streamReleased = false
+        inputsWanted = false
+        hasStreamed = false
         ending?.stop()
     }
 
@@ -220,13 +225,26 @@ final class MetaGlassesDriver: GlassesDriver {
             throw GlassesError.cameraUnavailable
         }
         camera = newCamera
-        note("camera attached")
+        note("camera attached, state \(newCamera.state)")
+
+        // The publisher only announces changes, so the starting state is noted above (BirdSpotter).
+        newCamera.statePublisher.listen { [weak self] state in
+            Task { @MainActor in
+                guard let self, self.camera === newCamera else { return }
+                self.note("camera \(state)")
+            }
+        }.store(in: cameraTokens)
 
         newCamera.stream.statePublisher.listen { [weak self] state in
             Task { @MainActor in
                 guard let self, self.camera === newCamera else { return }
                 self.note("stream \(state)")
-                if state == .streaming { newCamera.photo.start() }
+                guard state == .streaming else { return }
+                newCamera.photo.start()
+                if !self.hasStreamed {
+                    self.hasStreamed = true
+                    if self.inputsWanted { self.attachInputsNow() }
+                }
             }
         }.store(in: cameraTokens)
 
@@ -293,10 +311,31 @@ final class MetaGlassesDriver: GlassesDriver {
 
     // MARK: Inputs
 
+    /// Inputs attach at the camera stream's first `.streaming`, as in Meta's BirdSpotter: attached
+    /// earlier, before the device is fully there, they fail once (deviceDisconnected) and never retry.
     func attachInputs() throws {
+        inputsWanted = true
+        if hasStreamed {
+            attachInputsNow()
+        } else {
+            note("inputs wait for the stream")
+        }
+    }
+
+    private func attachInputsNow() {
+        do {
+            try addInputs()
+        } catch {
+            note("inputs attach failed \(error)")
+            onEvent?(.inputError("\(error)"))
+        }
+    }
+
+    private func addInputs() throws {
         guard inputs == nil, let session else { return }
         let configuration = InputsConfiguration(sources: [.captouch, .captureButton], consumeBack: false)
         guard let attached = try session.addInputs(configuration: configuration) else { return }
+        note("inputs attached")
         inputs = attached
         inputsDrain = Task { [weak self] in
             for await event in attached.events {
@@ -320,7 +359,7 @@ final class MetaGlassesDriver: GlassesDriver {
         inputTokens.clear()
         inputs = nil
         try? session.removeInputs()
-        try? attachInputs()
+        attachInputsNow()
     }
 
     private static func input(_ event: InputEvent) -> GlassesInput {

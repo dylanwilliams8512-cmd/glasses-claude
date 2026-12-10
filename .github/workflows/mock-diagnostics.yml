@@ -1,10 +1,10 @@
 name: mock-diagnostics
 
-# Evidence run, not a test gate: why MockDeviceKit's glasses never connect on GitHub's macOS
-# runners. MWDATCore states its reason only in the system log ("DeviceManager: Neither .medium nor
-# .low link levels are available. Missing requirements ..."), so this captures the simulator log
-# while our tests and Meta's own CameraAccess tests run, then prints the SDK's link lines.
-# Always ends green; the findings are in the log and the uploaded artifacts.
+# Evidence run, not a test gate: runs our MockDeviceKit tests (plus a copy of them inside Meta's
+# CameraAccess sample, and on manual runs Meta's own tests) with the simulator log captured, and
+# dumps what both built apps contain. Built to find why our mock glasses never connected; the cause
+# was XcodeGen regenerating our Info.plist (fixed 49ae0c3). Always ends green; the findings are in
+# the log and the uploaded artifacts.
 on:
   workflow_dispatch:
   push:

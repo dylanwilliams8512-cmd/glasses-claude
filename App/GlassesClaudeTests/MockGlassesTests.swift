@@ -31,18 +31,21 @@ final class MockGlassesTests: XCTestCase {
         device.don()
         try await Task.sleep(nanoseconds: 1_000_000_000)
 
-        // 1x1 PNG as the photo the mock camera returns.
+        // 1x1 PNG as the photo the mock returns. The mock has two photo sources: `camera` feeds
+        // stream.capturePhoto, `cameraCapture` feeds camera.photo (the API the app uses). Set both,
+        // as Meta's BirdSpotter does, so either path gets the picture.
         let png = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="))
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("mock-photo.png")
         try png.write(to: url)
         device.services.camera.setCapturedImage(fileURL: url)
+        device.services.cameraCapture.setCapturedPhoto(fileURL: url)
 
         // The app wakes the camera with a short stream before stills, and a mock stream needs a
         // video to play. CI downloads Meta's own HEVC test clip (samples/CameraAccess/.../plant.mp4)
-        // into this folder; it isn't committed. Without it, the camera never reports ready.
-        if let clip = Bundle(for: Self.self).url(forResource: "plant", withExtension: "mp4") {
-            device.services.camera.setCameraFeed(fileURL: clip)
-        }
+        // into this folder; it isn't committed. Fail loudly without it: no feed means no stream.
+        let clip = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "plant", withExtension: "mp4"),
+                                 "plant.mp4 missing from the test bundle; CI downloads it before xcodegen")
+        device.services.camera.setCameraFeed(fileURL: clip)
     }
 
     override func tearDown() async throws {
