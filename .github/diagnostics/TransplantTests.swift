@@ -3,6 +3,7 @@
 // our project's build; if they fail, it's our test steps.
 @testable import CameraAccess
 import Foundation
+import UIKit
 import MWDATCore
 import MWDATMockDevice
 import XCTest
@@ -59,5 +60,13 @@ final class TransplantTests: XCTestCase {
         _ = try await pairDonned(capturedImage: false)
         let id = await waitForActiveDevice()
         XCTAssertNotNil(id, "no active device; devices=\(snapshot())")
+    }
+
+    /// Prints what the SDK can see about the host app, for diffing Meta's host against ours.
+    func testHostStateDump() {
+        let app = UIApplication.shared
+        let scenes = app.connectedScenes.map { "\(type(of: $0)):\($0.activationState.rawValue)" }
+        let keys = Bundle.main.infoDictionary?.keys.sorted() ?? []
+        print("HOSTSTATE bundle=\(Bundle.main.bundleIdentifier ?? "nil") appState=\(app.applicationState.rawValue) scenes=\(scenes) keys=\(keys)")
     }
 }

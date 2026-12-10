@@ -20,8 +20,10 @@ targets:
     type: application
     platform: iOS
     sources: [GlassesClaude]
-    info:
-      path: GlassesClaude/Info.plist
+    # No `info:` block here: in XcodeGen that GENERATES the plist at its path, which silently replaced
+    # our hand-written Info.plist (MWDAT config, Bluetooth and link keys) with bare defaults on every
+    # `xcodegen generate`. Found 2026-12-10 by dumping the built app's Info.plist in CI. The file is
+    # used as-is through INFOPLIST_FILE below.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.glassesclaude

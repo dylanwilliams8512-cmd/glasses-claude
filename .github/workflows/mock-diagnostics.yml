@@ -65,7 +65,7 @@ jobs:
               otool -L "$bin" | tail -n +2 | grep -v "/System/Library\|/usr/lib" || true
             done
             echo "--- Info.plist keys"
-            plutil -p "$app/Info.plist" | grep -E "CFBundleIdentifier|MWDAT|MetaAppID|NSBonjour|UIBackgroundModes" -A2 | head -30
+            plutil -p "$app/Info.plist" | head -80
             echo "--- entitlements"
             codesign -d --entitlements :- "$app" 2>/dev/null | head -40 || true
           }
