@@ -61,9 +61,9 @@ Needs Node 18+ and Claude Code logged in on that PC. On Windows PowerShell, set 
 | Relay server | **Working.** 14/14 tests. Live through real Claude Code: ~3.8 s per photo question; reads outside the photo folder are blocked. |
 | Swift core (RelayClient, ClaudeClient, pipeline, cost) | **Compiled and tested** on Swift 6.4.3 (WSL Ubuntu): 38 tests, 0 failures (2 live tests skipped unless enabled). |
 | Full chain, minus glasses | **Working.** Swift pipeline, then relay, then real Claude Code, then answer: 4.3 s (`RelayClientTests.testLiveRelayFullPipeline`). |
-| iPhone app (`App/`) | Written against Meta's SDK 1.1.0, with calls taken from Meta's CameraAccess and BirdSpotter samples. **Not compiled yet**: iOS builds need macOS. |
-| MockDeviceKit tests (`App/GlassesClaudeTests`) | Written (connect + photo, double-tap trigger, full ask through mock glasses). Need the macOS CI job. |
-| CI | Workflow has Linux jobs (Swift core, relay) and a macOS job (generate project, build, mock tests). Needs a GitHub repo. |
+| iPhone app (`App/`) | **Compiles** on GitHub's macOS runner (Xcode 26.6, iOS simulator), every push. Not yet run on a phone. |
+| MockDeviceKit tests (`App/GlassesClaudeTests`) | Compile, but **not run in CI**: Meta's mock glasses never connect on GitHub's macOS 26 runners (Intel and arm64), and Meta's own unmodified CameraAccess sample test fails there too (2026-12-09, CI runs 14-17). |
+| CI | Green path: Linux (Swift core, relay) plus a macOS build-for-testing of the app. Repo is public, so macOS minutes are free. |
 | Real glasses | Missing hardware. Also needs a verified Meta developer account, a way to install the app, and Tailscale. |
 
 ## Known risks to check on real glasses
@@ -81,7 +81,6 @@ Needs Node 18+ and Claude Code logged in on that PC. On Windows PowerShell, set 
 - **No `--bare`:** don't use `--bare` on `claude -p`. It skips the keychain, so the claude.ai login fails.
 
 ## Needs Dylan
-- **A GitHub account and private repo** for the macOS build, the only way to compile the iPhone app without a Mac.
 - **Tailscale** on the relay PC and the iPhone.
 - **A verified Meta developer account**, required since Dec 9, 2026.
 - **The glasses.**

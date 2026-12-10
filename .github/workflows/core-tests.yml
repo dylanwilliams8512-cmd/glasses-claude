@@ -1,6 +1,6 @@
 name: tests
 
-# Swift core tests and relay server tests, both on Linux (cheapest runner).
+# Swift core and relay tests on Linux; the iPhone app build on macOS.
 # No key or token is ever given to CI; live tests stay skipped.
 on:
   push:
@@ -27,51 +27,27 @@ jobs:
         # A bare directory isn't a test path on Node 22; use a glob.
         run: node --test "test/*.test.mjs"
   ios:
-    # Builds the iPhone app and runs the MockDeviceKit tests on a simulator.
-    # macOS minutes cost more than Linux ones on private repos.
-    # Both chips side by side: Meta's own reference test failed on Intel (run 14), and Meta's
-    # sample app requires arm64. The arm64 pool is often out of capacity, so don't let it cancel Intel.
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [macos-26-intel, macos-26]
-    runs-on: ${{ matrix.runner }}
-    # Cap a hung build so it can't burn the free macOS minutes (GitHub's default is 6 hours).
+    # Builds the iPhone app and compiles its MockDeviceKit tests, but doesn't run them: Meta's
+    # mock glasses never connect on GitHub's macOS 26 runners (Intel and arm64), and Meta's own
+    # unmodified CameraAccess sample test fails there too (CI runs 14-17, 2026-12-09). Switch back
+    # to `xcodebuild test` with an iOS 26 simulator destination once Meta fixes it.
+    runs-on: macos-26-intel
+    # Cap a hung build (GitHub's default is 6 hours).
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - name: Tools
         run: |
           xcodebuild -version
-          uname -m
-          xcrun simctl list runtimes
           brew install xcodegen
       - name: Generate project
         working-directory: App
         run: xcodegen generate
-      - name: Build and test on an iOS 26 simulator
+      - name: Build the app and its tests for the iOS simulator
         working-directory: App
+        # Ad-hoc sign ("-", no team): an unsigned simulator app has no entitlements, and
+        # Wearables.configure() fails without them.
         run: |
-          DEST=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(dev["udid"] for rt,devs in d.items() if "iOS-26" in rt for dev in devs if dev["name"].startswith("iPhone")))')
-          # Ad-hoc sign ("-", no team) instead of not signing: an unsigned simulator app has no
-          # entitlements, so no keychain, which may be what makes Wearables.configure() fail.
-          # Skip crash-diagnostics collection: after a crash it sat 10 minutes on Mac time.
-          xcodebuild test -project GlassesClaude.xcodeproj -scheme GlassesClaude \
-            -destination "id=$DEST" -collect-test-diagnostics never \
-            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=
-  meta-sample:
-    # Control: Meta's own CameraAccess sample test, unmodified (samples live only on main). If it
-    # connects the mock glasses and ours don't, the difference is in our project; if it fails too,
-    # MockDeviceKit doesn't work on these runners.
-    runs-on: macos-26-intel
-    timeout-minutes: 30
-    steps:
-      - name: Run CameraAccessTests (main; pins SDK 1.1.1, which only changes stream bitrate)
-        run: |
-          git clone --depth 1 https://github.com/meta/meta-wearables-dat-ios meta
-          cd meta/samples/CameraAccess
-          DEST=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(dev["udid"] for rt,devs in d.items() if "iOS-26" in rt for dev in devs if dev["name"].startswith("iPhone")))')
-          xcodebuild test -project CameraAccess.xcodeproj -scheme CameraAccess \
-            -destination "id=$DEST" -collect-test-diagnostics never \
-            -only-testing:CameraAccessTests/ViewModelIntegrationTests/testVideoStreamingFlow \
+          xcodebuild build-for-testing -project GlassesClaude.xcodeproj -scheme GlassesClaude \
+            -destination "generic/platform=iOS Simulator" \
             CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=
