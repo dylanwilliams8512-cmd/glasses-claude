@@ -7,6 +7,13 @@ import XCTest
 // Runs the real GlassesLink against Meta's simulated glasses (MockDeviceKit). Needs macOS + the iOS
 // simulator. Meta issue #331: mock photo delivery is empty on the iOS 27 simulator, so run on iOS 26.
 
+/// Collects session events from the SDK's background listeners, on the main actor.
+@MainActor
+private final class SessionLog {
+    var states: [String] = []
+    var errors: [String] = []
+}
+
 @MainActor
 final class MockGlassesTests: XCTestCase {
     private var glasses: MockGlasses?
@@ -50,6 +57,27 @@ final class MockGlassesTests: XCTestCase {
         while !condition() {
             if Date() > deadline { XCTFail("timed out waiting for \(what())"); throw CancellationError() }
             try await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
+    /// Control experiment: a Meta engineer's working simulator test from meta-wearables-dat-ios
+    /// issue #197, with no GlassesLink in the way. If this starts a session and ours doesn't, the
+    /// bug is in GlassesLink; if this fails too, it's the simulator environment.
+    func testMetaReferenceSessionStarts() async throws {
+        let device = try XCTUnwrap(glasses)
+        let session = try Wearables.shared.createSession(
+            deviceSelector: SpecificDeviceSelector(device: device.deviceIdentifier))
+        let log = SessionLog()
+        let stateToken = session.statePublisher.listen { state in
+            Task { @MainActor in log.states.append("\(state)") }
+        }
+        let errorToken = session.errorPublisher.listen { error in
+            Task { @MainActor in log.errors.append("\(error)") }
+        }
+        defer { _ = (stateToken, errorToken); session.stop() }
+        try session.start()
+        try await waitFor("session .started (states \(log.states); errors \(log.errors))", timeout: 10) {
+            log.states.contains("started")
         }
     }
 
