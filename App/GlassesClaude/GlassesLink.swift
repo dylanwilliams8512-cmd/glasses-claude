@@ -43,6 +43,9 @@ final class MetaGlassesDriver: GlassesDriver {
     private var hasStreamed = false
     private var inputsHasActivated = false
     private var inputsRevival: Task<Void, Never>?
+    /// Attaches in a row whose inputs never came up. Capped so dead inputs can't loop forever.
+    private var inputsActivationFailures = 0
+    private static let maxInputsActivationFailures = 3
     /// A still was asked for and hasn't arrived or failed yet.
     private var photoPending = false
     private let sessionTokens = ListenerTokenBag()
@@ -192,6 +195,7 @@ final class MetaGlassesDriver: GlassesDriver {
         inputsWanted = false
         hasStreamed = false
         inputsHasActivated = false
+        inputsActivationFailures = 0
         inputsRevival?.cancel()
         inputsRevival = nil
         photoPending = false
@@ -275,6 +279,7 @@ final class MetaGlassesDriver: GlassesDriver {
                     }
                     self.onEvent?(.photoReady)
                 case .stopped, .stopping:
+                    self.photoPending = false
                     self.onEvent?(.photoStopped)
                 default:
                     break
@@ -309,6 +314,7 @@ final class MetaGlassesDriver: GlassesDriver {
     /// again, exactly as at attach. The stream listener calls `photo.start()` once it streams, and
     /// the photo listener puts the stream back down when stills are up.
     func restartCamera() throws {
+        photoPending = false // stills went down; no answer is coming for an older request
         guard let camera else { return try attachCamera() }
         streamReleased = false
         camera.stream.start()
@@ -362,7 +368,9 @@ final class MetaGlassesDriver: GlassesDriver {
                 guard let self, self.inputs === attached else { return }
                 self.note("inputs \(state)")
                 switch state {
-                case .active: self.inputsHasActivated = true
+                case .active:
+                    self.inputsHasActivated = true
+                    self.inputsActivationFailures = 0
                 case .inactive where self.inputsHasActivated: self.scheduleInputsRevival()
                 default: break
                 }
@@ -370,9 +378,21 @@ final class MetaGlassesDriver: GlassesDriver {
         }.store(in: inputTokens)
         attached.errorPublisher.listen { [weak self] error in
             let why = error.description
+            // Inputs that never came up are as dead as ones that went quiet; the state listener
+            // can't see them (no active -> inactive), so these errors trigger the revival too.
+            let neverActivated = error == .activationTimeout || error == .activationFailed
             Task { @MainActor in
                 guard let self, self.inputs === attached else { return }
+                self.note("inputs error \(why)")
                 self.onEvent?(.inputError(why))
+                guard neverActivated else { return }
+                self.inputsActivationFailures += 1
+                if self.inputsActivationFailures <= Self.maxInputsActivationFailures {
+                    self.scheduleInputsRevival()
+                } else {
+                    // The error already went out above; the next connect starts the count over.
+                    self.note("inputs never activated \(self.inputsActivationFailures) times; giving up")
+                }
             }
         }.store(in: inputTokens)
     }
