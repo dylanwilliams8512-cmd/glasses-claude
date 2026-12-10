@@ -34,15 +34,20 @@
 		</dict>
 	</array>
 
-	<!-- DAT config. Developer Mode: MetaAppID 0 skips attestation (per Meta's getting-started guide).
-	     ClientToken and TeamID are left out entirely: the SDK logs "Partial attestation configuration
-	     detected" when they are present but empty. Add both together for a registered (non-dev) app. -->
+	<!-- DAT config, written exactly as in Meta's CameraAccess sample (build-setting placeholders; empty
+	     when unset, as in CI). Being matched while finding why MockDeviceKit wouldn't connect; the
+	     earlier form was MetaAppID "0" (Developer Mode, per Meta's getting-started guide) with no
+	     ClientToken/TeamID. Revisit once the mock connects. -->
 	<key>MWDAT</key>
 	<dict>
 		<key>AppLinkURLScheme</key>
 		<string>glassesclaude://</string>
 		<key>MetaAppID</key>
-		<string>0</string>
+		<string>$(META_APP_ID)</string>
+		<key>ClientToken</key>
+		<string>$(CLIENT_TOKEN)</string>
+		<key>TeamID</key>
+		<string>$(DEVELOPMENT_TEAM)</string>
 	</dict>
 
 	<!-- Link keys copied exactly from Meta's CameraAccess sample (main, SDK 1.1.1). MockDeviceKit

@@ -12,7 +12,7 @@ settings:
 packages:
   MetaWearables:
     url: https://github.com/meta/meta-wearables-dat-ios
-    exactVersion: 1.1.0
+    exactVersion: 1.1.1
   GlassesCore:
     path: ../Core
 targets:
@@ -27,6 +27,9 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.glassesclaude
         INFOPLIST_FILE: GlassesClaude/Info.plist
         GENERATE_INFOPLIST_FILE: NO
+        # Meta's CameraAccess entitlements, copied while finding why MockDeviceKit wouldn't connect.
+        # HotspotConfiguration needs a paid Apple account on a real device; revisit before installing.
+        CODE_SIGN_ENTITLEMENTS: GlassesClaude/GlassesClaude.entitlements
     dependencies:
       - package: GlassesCore
       - package: MetaWearables
