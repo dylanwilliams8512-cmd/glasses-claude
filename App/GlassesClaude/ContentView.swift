@@ -73,6 +73,8 @@ struct ContentView: View {
     }
 
     private var touchpadText: String {
+        // Paused, a single tap resumes the session; a double tap can't ask.
+        if model.link.status == .paused { return "Paused (tap once to resume)" }
         switch model.link.touchpad {
         case .off: return "Off"
         case .starting: return "Starting"

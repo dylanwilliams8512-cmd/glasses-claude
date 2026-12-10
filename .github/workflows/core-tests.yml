@@ -27,27 +27,43 @@ jobs:
         # A bare directory isn't a test path on Node 22; use a glob.
         run: node --test "test/*.test.mjs"
   ios:
-    # Builds the iPhone app and compiles its MockDeviceKit tests. They run in the mock-diagnostics
-    # workflow while the camera path is finished; they move back here (xcodebuild test) once green.
+    # Builds the iPhone app and runs its MockDeviceKit tests against Meta's simulated glasses. A failing
+    # mock test fails this job (the mock-diagnostics workflow never fails, so it can't gate anything).
     # The mock glasses never connected before 2026-12-10 because XcodeGen's `info:` block was
     # regenerating Info.plist (fixed in 49ae0c3), not because of the runners.
     runs-on: macos-26-intel
     # Cap a hung build (GitHub's default is 6 hours).
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
-      - name: Tools
+      - name: Tools and simulator
         run: |
           xcodebuild -version
           brew install xcodegen
+          # Meta issue #331: mock photos come back empty on iOS 27 simulators, so use an iOS 26 one.
+          DEST=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(dev["udid"] for rt,devs in d.items() if "iOS-26" in rt for dev in devs if dev["name"].startswith("iPhone")))')
+          echo "DEST=$DEST" >> "$GITHUB_ENV"
+          xcrun simctl boot "$DEST"
+          xcrun simctl bootstatus "$DEST"
+      - name: Test clip
+        working-directory: App
+        run: |
+          # Meta's HEVC test clip as the mock camera feed (not committed). Pinned to the commit that last
+          # changed it (no release tag contains it) and checked by hash.
+          curl -fsSL -o GlassesClaudeTests/plant.mp4 \
+            https://raw.githubusercontent.com/meta/meta-wearables-dat-ios/28a81e14735c563bbf1504a76189b766c2a04c4e/samples/CameraAccess/CameraAccess/TestResources/plant.mp4
+          echo "6f4ce9eee5d69b2ea9ca308e582d545c3f603320f6c34a582c9e0d54f0c8762a  GlassesClaudeTests/plant.mp4" | shasum -a 256 -c -
       - name: Generate project
         working-directory: App
         run: xcodegen generate
-      - name: Build the app and its tests for the iOS simulator
+      - name: Build and run the app's tests on the simulator
         working-directory: App
         # Ad-hoc sign ("-", no team): an unsigned simulator app has no entitlements, and
-        # Wearables.configure() fails without them.
+        # Wearables.configure() fails without them. No parallel clones: MockDeviceKit is per simulator.
+        # The pause/resume test is exploratory (Meta doesn't document that the mock's captouch.tap()
+        # pauses a session): skipped here until it has passed in mock-diagnostics.
         run: |
-          xcodebuild build-for-testing -project GlassesClaude.xcodeproj -scheme GlassesClaude \
-            -destination "generic/platform=iOS Simulator" \
+          xcodebuild test -project GlassesClaude.xcodeproj -scheme GlassesClaude \
+            -destination "id=$DEST" -parallel-testing-enabled NO -collect-test-diagnostics never \
+            -skip-testing:GlassesClaudeTests/MockGlassesTests/testPauseAndResumeKeepTheTouchpadWorking \
             CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=

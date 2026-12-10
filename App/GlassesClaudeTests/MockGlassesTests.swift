@@ -139,7 +139,7 @@ final class MockGlassesTests: XCTestCase {
         try await waitFor("ready (status \(link.status); \(driver.sdkSnapshot))") { link.status == .ready }
 
         glasses?.services.captouch.tap()
-        try await waitFor("paused (status \(link.status); \(driver.sdkSnapshot))") { link.status == .paused }
+        try await waitFor("paused after captouch.tap() (the mock may not support tap-to-pause; status \(link.status); \(driver.sdkSnapshot))") { link.status == .paused }
         glasses?.services.captouch.tap()
         try await waitFor("ready after resume (status \(link.status); \(driver.sdkSnapshot))") { link.status == .ready }
 

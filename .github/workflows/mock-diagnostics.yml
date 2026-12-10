@@ -4,11 +4,10 @@ name: mock-diagnostics
 # CameraAccess sample, and on manual runs Meta's own tests) with the simulator log captured, and
 # dumps what both built apps contain. Built to find why our mock glasses never connected; the cause
 # was XcodeGen regenerating our Info.plist (fixed 49ae0c3). Always ends green; the findings are in
-# the log and the uploaded artifacts.
+# the log and the uploaded artifacts. Manual runs only since 2026-12-10: the mock tests gate in the
+# main `tests` workflow now. Run this to debug the mock, or to try the exploratory pause/resume test.
 on:
   workflow_dispatch:
-  push:
-    paths: [.github/workflows/mock-diagnostics.yml, "App/**"]
 
 jobs:
   capture:
@@ -31,10 +30,11 @@ jobs:
       - name: Our MockDeviceKit tests (no parallel clones)
         working-directory: App
         run: |
-          # Meta's HEVC test clip as the mock camera feed (not committed; see MockGlassesTests.setUp).
+          # Meta's HEVC test clip as the mock camera feed (not committed). Pinned to the commit that last
+          # changed it (no release tag contains it) and checked by hash.
           curl -fsSL -o GlassesClaudeTests/plant.mp4 \
-            https://raw.githubusercontent.com/meta/meta-wearables-dat-ios/main/samples/CameraAccess/CameraAccess/TestResources/plant.mp4
-          ls -la GlassesClaudeTests/plant.mp4
+            https://raw.githubusercontent.com/meta/meta-wearables-dat-ios/28a81e14735c563bbf1504a76189b766c2a04c4e/samples/CameraAccess/CameraAccess/TestResources/plant.mp4
+          echo "6f4ce9eee5d69b2ea9ca308e582d545c3f603320f6c34a582c9e0d54f0c8762a  GlassesClaudeTests/plant.mp4" | shasum -a 256 -c -
           xcodegen generate
           xcodebuild test -project GlassesClaude.xcodeproj -scheme GlassesClaude \
             -destination "id=$DEST" -parallel-testing-enabled NO -collect-test-diagnostics never \

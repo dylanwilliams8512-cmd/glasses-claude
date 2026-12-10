@@ -391,6 +391,9 @@ final class MetaGlassesDriver: GlassesDriver {
                 guard let self, self.inputs === attached else { return }
                 self.note("input \(event)")
                 self.inputsFailures = 0 // delivered an event: these inputs work
+                // Proof they listen, even if their `.active` was never announced (the publisher only
+                // reports changes, so inputs already active at attach never send one).
+                if !self.inputsTerminated { self.reportTouchpad(.listening) }
                 // No stale-tap filter: the app runs in the background (Bluetooth and audio modes),
                 // so a suspended-app backlog isn't expected, and comparing the glasses' timestamp
                 // clock with the phone's could eat every tap. The trail keeps the raw timestamps;
@@ -426,6 +429,12 @@ final class MetaGlassesDriver: GlassesDriver {
                 }
             }
         }.store(in: inputTokens)
+        // Already up before the listener was hooked: no change will be announced, so mark them now.
+        if attached.state == .active {
+            inputsHasActivated = true
+            reportTouchpad(.listening)
+            resetFailuresIfStillActive(attached)
+        }
         attached.errorPublisher.listen { [weak self] error in
             let why = error.description
             // Inputs that never came up, or that a terminal error ended, are dead; the state
