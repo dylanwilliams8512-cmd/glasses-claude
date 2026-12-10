@@ -35,6 +35,9 @@ targets:
         product: MWDATCamera
       - package: MetaWearables
         product: MWDATInputs
+      # Meta's samples ship the mock kit in the app; the tests drive it through the host.
+      - package: MetaWearables
+        product: MWDATMockDevice
   GlassesClaudeTests:
     type: bundle.unit-test
     platform: iOS
@@ -44,9 +47,9 @@ targets:
         # Code signing (even ad-hoc in CI) needs a plist; the test bundle has no hand-written one.
         GENERATE_INFOPLIST_FILE: YES
     dependencies:
+      # No SDK products here, as in Meta's CameraAccess: the mock kit lives in the host app, and
+      # linking it into the test bundle too loaded the SDK twice (62 duplicate classes, CI run 12).
       - target: GlassesClaude
-      - package: MetaWearables
-        product: MWDATMockDevice
 schemes:
   GlassesClaude:
     build:
