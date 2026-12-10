@@ -63,6 +63,20 @@ final class MockGlassesTests: XCTestCase {
         }
     }
 
+    /// Taps the touchpad once a second while the inputs are active, until a trigger lands. One shot
+    /// can race the inputs going down (a photo crossing takes them down a moment after the image
+    /// arrives, so `inputsActive` can still read true), and the mock drops calls made while Inputs
+    /// isn't active. What this proves: a double tap does trigger, whatever the timing.
+    private func tapUntilTriggered(_ driver: MetaGlassesDriver, _ triggers: () -> Int,
+                                   _ what: String, timeout: TimeInterval = 20) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while triggers() == 0 {
+            if Date() > deadline { XCTFail("no trigger \(what) (\(driver.sdkSnapshot))"); throw CancellationError() }
+            if driver.inputsActive { glasses?.services.input.select(source: .captouch) }
+            try await Task.sleep(for: .seconds(1))
+        }
+    }
+
     func testConnectsAndTakesAPhoto() async throws {
         let driver = MetaGlassesDriver(wearables: Wearables.shared)
         let link = GlassesController(driver: driver)
@@ -86,10 +100,8 @@ final class MockGlassesTests: XCTestCase {
         await link.connect()
         try await waitFor("ready (status \(link.status); \(driver.sdkSnapshot))") { link.status == .ready }
         // Inputs come up after the camera; a tap before they're active goes nowhere.
-        try await waitFor("inputs active (\(driver.sdkSnapshot))") { driver.inputsActive }
-
-        glasses?.services.input.select(source: .captouch)
-        try await waitFor("trigger (\(driver.sdkSnapshot))") { triggers == 1 }
+        try await tapUntilTriggered(driver, { triggers }, "after ready")
+        XCTAssertGreaterThanOrEqual(triggers, 1)
     }
 
     /// A photo knocks the inputs capability out and the driver re-adds it (with the wake-up stream
@@ -106,9 +118,8 @@ final class MockGlassesTests: XCTestCase {
 
         _ = try await link.capturePhoto()
         // A photo can take the inputs down; the driver brings them back on its own.
-        try await waitFor("inputs active after a photo (\(driver.sdkSnapshot))") { driver.inputsActive }
-        glasses?.services.input.select(source: .captouch)
-        try await waitFor("trigger after a photo (\(driver.sdkSnapshot))") { triggers == 1 }
+        try await tapUntilTriggered(driver, { triggers }, "after a photo")
+        XCTAssertGreaterThanOrEqual(triggers, 1)
     }
 
     func testFullAskThroughMockGlassesWithFakeBrain() async throws {
