@@ -95,6 +95,10 @@ final class MetaGlassesDriver: GlassesDriver {
     var deviceCount: Int { activeDevice == nil ? 0 : 1 }
 
     /// What the SDK reports right now, for test failure messages and support.
+    /// The touchpad and capture button are listening. They come up on their own after the camera,
+    /// so `.ready` alone doesn't mean a double tap will land. Read-only; for tests and diagnostics.
+    var inputsActive: Bool { inputs?.state == .active }
+
     var sdkSnapshot: String {
         let devices = wearables.devices.map { id in
             "\(id):\(wearables.deviceForIdentifier(id).map { "\($0.linkState)" } ?? "gone")"

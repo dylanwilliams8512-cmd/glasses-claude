@@ -85,9 +85,11 @@ final class MockGlassesTests: XCTestCase {
         try await waitFor("device (\(driver.sdkSnapshot))") { link.hasDevice }
         await link.connect()
         try await waitFor("ready (status \(link.status); \(driver.sdkSnapshot))") { link.status == .ready }
+        // Inputs come up after the camera; a tap before they're active goes nowhere.
+        try await waitFor("inputs active (\(driver.sdkSnapshot))") { driver.inputsActive }
 
         glasses?.services.input.select(source: .captouch)
-        try await waitFor("trigger") { triggers == 1 }
+        try await waitFor("trigger (\(driver.sdkSnapshot))") { triggers == 1 }
     }
 
     /// A photo knocks the inputs capability out and the driver re-adds it (with the wake-up stream
@@ -103,6 +105,8 @@ final class MockGlassesTests: XCTestCase {
         try await waitFor("ready (status \(link.status); \(driver.sdkSnapshot))") { link.status == .ready }
 
         _ = try await link.capturePhoto()
+        // A photo can take the inputs down; the driver brings them back on its own.
+        try await waitFor("inputs active after a photo (\(driver.sdkSnapshot))") { driver.inputsActive }
         glasses?.services.input.select(source: .captouch)
         try await waitFor("trigger after a photo (\(driver.sdkSnapshot))") { triggers == 1 }
     }
