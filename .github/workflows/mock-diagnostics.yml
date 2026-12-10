@@ -1,0 +1,62 @@
+name: mock-diagnostics
+
+# Evidence run, not a test gate: why MockDeviceKit's glasses never connect on GitHub's macOS
+# runners. MWDATCore states its reason only in the system log ("DeviceManager: Neither .medium nor
+# .low link levels are available. Missing requirements ..."), so this captures the simulator log
+# while our tests and Meta's own CameraAccess tests run, then prints the SDK's link lines.
+# Always ends green; the findings are in the log and the uploaded artifacts.
+on:
+  workflow_dispatch:
+  push:
+    paths: [.github/workflows/mock-diagnostics.yml]
+
+jobs:
+  capture:
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - name: Tools and simulator
+        run: |
+          brew install xcodegen
+          DEST=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(dev["udid"] for rt,devs in d.items() if "iOS-26" in rt for dev in devs if dev["name"].startswith("iPhone")))')
+          echo "DEST=$DEST" >> "$GITHUB_ENV"
+          xcrun simctl boot "$DEST"
+          xcrun simctl bootstatus "$DEST"
+      - name: Start the simulator log
+        run: |
+          nohup xcrun simctl spawn "$DEST" log stream --level debug --style compact \
+            --predicate 'process == "GlassesClaude" OR process == "CameraAccess"' > "$RUNNER_TEMP/sim.log" 2>&1 &
+          sleep 5
+      - name: Our MockDeviceKit tests (no parallel clones)
+        working-directory: App
+        run: |
+          xcodegen generate
+          xcodebuild test -project GlassesClaude.xcodeproj -scheme GlassesClaude \
+            -destination "id=$DEST" -parallel-testing-enabled NO -collect-test-diagnostics never \
+            -resultBundlePath "$RUNNER_TEMP/ours.xcresult" \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= || true
+      - name: Meta's CameraAccessTests, unmodified (no parallel clones)
+        run: |
+          git clone --depth 1 https://github.com/meta/meta-wearables-dat-ios "$RUNNER_TEMP/meta"
+          cd "$RUNNER_TEMP/meta/samples/CameraAccess"
+          xcodebuild test -project CameraAccess.xcodeproj -scheme CameraAccess \
+            -destination "id=$DEST" -parallel-testing-enabled NO -collect-test-diagnostics never \
+            -only-testing:CameraAccessTests -resultBundlePath "$RUNNER_TEMP/meta.xcresult" \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= 2>&1 \
+            | grep -E "error:|Test Case|Executed|TEST (SUCCEEDED|FAILED)" || true
+      - name: What the SDK said
+        if: always()
+        run: |
+          pkill -f "log stream" || true
+          echo "sim.log lines: $(wc -l < "$RUNNER_TEMP/sim.log")"
+          grep -iE "DeviceManager|Missing requirements|link level|linkState|overrides|eligible|tier_unsupported|opted_out|not_declared|os_unsupported|ACDC|FakeLink|MockDevice" "$RUNNER_TEMP/sim.log" | cut -c1-400 | head -300 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mock-diagnostics
+          path: |
+            ${{ runner.temp }}/sim.log
+            ${{ runner.temp }}/ours.xcresult
+            ${{ runner.temp }}/meta.xcresult
+          if-no-files-found: ignore
