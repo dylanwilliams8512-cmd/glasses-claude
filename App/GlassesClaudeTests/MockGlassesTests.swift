@@ -4,7 +4,7 @@ import MWDATMockDevice
 import XCTest
 @testable import GlassesClaude
 
-// Runs the real GlassesLink against Meta's simulated glasses (MockDeviceKit). Needs macOS + the iOS
+// Runs the real GlassesController and Meta driver against Meta's simulated glasses (MockDeviceKit). Needs macOS + the iOS
 // simulator. Meta issue #331: mock photo delivery is empty on the iOS 27 simulator, so run on iOS 26.
 
 /// Collects session events from the SDK's background listeners, on the main actor.
@@ -61,8 +61,8 @@ final class MockGlassesTests: XCTestCase {
     }
 
     /// Control experiment: a Meta engineer's working simulator test from meta-wearables-dat-ios
-    /// issue #197, with no GlassesLink in the way. If this starts a session and ours doesn't, the
-    /// bug is in GlassesLink; if this fails too, it's the simulator environment.
+    /// issue #197, with none of our code in the way. If this starts a session and ours doesn't, the
+    /// bug is in our code; if this fails too, it's the simulator environment.
     func testMetaReferenceSessionStarts() async throws {
         let device = try XCTUnwrap(glasses)
         let session = try Wearables.shared.createSession(
@@ -82,10 +82,11 @@ final class MockGlassesTests: XCTestCase {
     }
 
     func testConnectsAndTakesAPhoto() async throws {
-        let link = GlassesLink(wearables: Wearables.shared)
-        try await waitFor("device (\(link.sdkSnapshot))") { link.hasDevice }
+        let driver = MetaGlassesDriver(wearables: Wearables.shared)
+        let link = GlassesController(driver: driver)
+        try await waitFor("device (\(driver.sdkSnapshot))") { link.hasDevice }
         await link.connect()
-        try await waitFor("ready (status \(link.status); \(link.sdkSnapshot))") { link.status == .ready }
+        try await waitFor("ready (status \(link.status); \(driver.sdkSnapshot))") { link.status == .ready }
 
         let image = try await GlassesCamera(link: link).capturePhoto()
         XCTAssertEqual(image.mediaType, "image/jpeg")
@@ -93,12 +94,13 @@ final class MockGlassesTests: XCTestCase {
     }
 
     func testDoubleTapTriggersAnAsk() async throws {
-        let link = GlassesLink(wearables: Wearables.shared)
+        let driver = MetaGlassesDriver(wearables: Wearables.shared)
+        let link = GlassesController(driver: driver)
         var triggers = 0
         link.onTrigger = { triggers += 1 }
-        try await waitFor("device (\(link.sdkSnapshot))") { link.hasDevice }
+        try await waitFor("device (\(driver.sdkSnapshot))") { link.hasDevice }
         await link.connect()
-        try await waitFor("ready (status \(link.status); \(link.sdkSnapshot))") { link.status == .ready }
+        try await waitFor("ready (status \(link.status); \(driver.sdkSnapshot))") { link.status == .ready }
 
         glasses?.services.input.select(source: .captouch)
         try await waitFor("trigger") { triggers == 1 }
@@ -113,10 +115,11 @@ final class MockGlassesTests: XCTestCase {
         struct Quiet: AnswerSpeaking { func speak(_ text: String, volume: Float) async throws {} }
         struct NoMic: QuestionListening { func listenForQuestion() async throws -> String { "unused" } }
 
-        let link = GlassesLink(wearables: Wearables.shared)
-        try await waitFor("device (\(link.sdkSnapshot))") { link.hasDevice }
+        let driver = MetaGlassesDriver(wearables: Wearables.shared)
+        let link = GlassesController(driver: driver)
+        try await waitFor("device (\(driver.sdkSnapshot))") { link.hasDevice }
         await link.connect()
-        try await waitFor("ready (status \(link.status); \(link.sdkSnapshot))") { link.status == .ready }
+        try await waitFor("ready (status \(link.status); \(driver.sdkSnapshot))") { link.status == .ready }
 
         let board = AnswerBoard()
         let pipeline = AskPipeline(camera: GlassesCamera(link: link), listener: NoMic(), claude: EchoBrain(),

@@ -15,13 +15,17 @@ struct ContentView: View {
                         LabeledContent("Last input", value: model.link.lastInput)
                     }
                     switch model.link.status {
-                    case .notRegistered:
+                    case _ where !model.link.isRegistered:
                         Button("Connect to Meta AI") { Task { await model.link.register() } }
-                    case .registered, .stopped, .failed:
+                    case .notRegistered, .registered, .stopped, .failed:
                         Button("Start session") { Task { await model.link.connect() } }
                     case .connecting:
-                        ProgressView()
-                    case .ready:
+                        HStack {
+                            ProgressView()
+                            Spacer()
+                            Button("Cancel", role: .cancel) { model.link.disconnect() }
+                        }
+                    case .ready, .paused:
                         Button("End session", role: .destructive) { model.link.disconnect() }
                     }
                 }
@@ -61,6 +65,7 @@ struct ContentView: View {
         case .registered: return "Registered"
         case .connecting: return "Connecting"
         case .ready: return "Ready"
+        case .paused: return "Paused on the glasses (tap the touchpad once to resume)"
         case .stopped: return "Session ended"
         case .failed(let why): return why
         }

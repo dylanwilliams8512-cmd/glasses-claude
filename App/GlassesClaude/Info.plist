@@ -45,11 +45,14 @@
 		<string>0</string>
 	</dict>
 
-	<!-- Link availability. MWDATCore 1.1.0 checks every key below (strings in the SDK binary, e.g.
-	     "NSBonjourServices must be present and non-empty") and treats the glasses as unreachable,
-	     mock or real, when one is missing. Bluetooth Classic is still the expected camera path on a
-	     free Apple ID (the SoftAP Wi-Fi path needs the paid Hotspot entitlement), but the Wi-Fi keys
-	     must be declared regardless. Side effect: iOS asks once for Local Network permission. -->
+	<!-- Link availability. MWDATCore 1.1.0 checks these keys per link level (strings in the SDK
+	     binary, e.g. "NSBonjourServices must be present and non-empty"; a level whose keys are missing
+	     is skipped, with fallback to a lower one). Bluetooth Classic is the expected camera path on a
+	     free Apple ID (the SoftAP Wi-Fi path needs the paid Hotspot entitlement); the Wi-Fi keys keep
+	     the higher levels available. Wi-Fi Aware also needs NSAccessorySetupKitSupports, not declared
+	     here, so that level stays off. Side effect: iOS asks once for Local Network permission.
+	     external-accessory + com.meta.ar.wearable would draw MFi questions at App Store review
+	     (Meta issue #286); irrelevant for a sideloaded build. -->
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Connects to your Meta glasses over Wi-Fi.</string>
 	<key>NSBonjourServices</key>
