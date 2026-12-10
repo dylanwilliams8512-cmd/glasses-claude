@@ -45,41 +45,27 @@
 		<string>0</string>
 	</dict>
 
-	<!-- Link availability. MWDATCore 1.1.0 checks these keys per link level (strings in the SDK
-	     binary, e.g. "NSBonjourServices must be present and non-empty"; a level whose keys are missing
-	     is skipped, with fallback to a lower one). Bluetooth Classic is the expected camera path on a
-	     free Apple ID (the SoftAP Wi-Fi path needs the paid Hotspot entitlement); the Wi-Fi keys keep
-	     the higher levels available. Wi-Fi Aware also needs NSAccessorySetupKitSupports, not declared
-	     here, so that level stays off. Side effect: iOS asks once for Local Network permission.
-	     external-accessory + com.meta.ar.wearable would draw MFi questions at App Store review
-	     (Meta issue #286); irrelevant for a sideloaded build. -->
+	<!-- Link keys copied exactly from Meta's CameraAccess sample (main, SDK 1.1.1). MockDeviceKit
+	     runs the same Info.plist link-availability check as real glasses (CHANGELOG 0.9.0). Meta's
+	     unmodified sample connects the mock glasses on the CI runner while our app, with extra
+	     ExternalAccessory and WiFiAware keys and a different Bonjour name, never did (2026-12-10).
+	     Side effect: iOS asks once for Local Network permission. -->
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Connects to your Meta glasses over Wi-Fi.</string>
+	<string>Lets your phone find and connect to your glasses over Wi-Fi.</string>
 	<key>NSBonjourServices</key>
 	<array>
-		<string>_meta-datax._tcp</string>
+		<string>_bonjour._tcp</string>
 	</array>
-	<key>WiFiAwareServices</key>
-	<dict>
-		<key>_meta-datax._tcp</key>
-		<dict>
-			<key>Subscribable</key>
-			<true/>
-		</dict>
-	</dict>
 	<key>UIBackgroundModes</key>
 	<array>
-		<string>bluetooth-central</string>
-		<string>bluetooth-peripheral</string>
-		<string>external-accessory</string>
-		<string>audio</string>
 		<string>processing</string>
-	</array>
-	<key>UISupportedExternalAccessoryProtocols</key>
-	<array>
-		<string>com.meta.ar.wearable</string>
+		<string>bluetooth-central</string>
+		<string>audio</string>
+		<string>bluetooth-peripheral</string>
 	</array>
 	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Connects to your Meta glasses.</string>
+	<key>NSBluetoothPeripheralUsageDescription</key>
 	<string>Connects to your Meta glasses.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Hears your question through the glasses microphone.</string>

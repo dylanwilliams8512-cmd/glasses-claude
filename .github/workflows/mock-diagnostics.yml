@@ -8,7 +8,7 @@ name: mock-diagnostics
 on:
   workflow_dispatch:
   push:
-    paths: [.github/workflows/mock-diagnostics.yml]
+    paths: [.github/workflows/mock-diagnostics.yml, "App/**"]
 
 jobs:
   capture:
