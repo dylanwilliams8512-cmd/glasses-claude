@@ -40,6 +40,17 @@ jobs:
             -destination "id=$DEST" -parallel-testing-enabled NO -collect-test-diagnostics never \
             -resultBundlePath "$RUNNER_TEMP/ours.xcresult" \
             CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= || true
+      - name: Our minimal mock steps inside Meta's project (transplant)
+        run: |
+          git clone --depth 1 https://github.com/meta/meta-wearables-dat-ios "$RUNNER_TEMP/meta-t"
+          cp .github/diagnostics/TransplantTests.swift "$RUNNER_TEMP/meta-t/samples/CameraAccess/CameraAccessTests/"
+          cd "$RUNNER_TEMP/meta-t/samples/CameraAccess"
+          xcodebuild test -project CameraAccess.xcodeproj -scheme CameraAccess \
+            -destination "id=$DEST" -parallel-testing-enabled NO -collect-test-diagnostics never \
+            -only-testing:CameraAccessTests/TransplantTests \
+            -only-testing:CameraAccessTests/ViewModelIntegrationTests/testEndingUpdateRequiredSessionClearsRecoveryState \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= 2>&1 \
+            | grep -E "error:|Test Case|Executed|TEST (SUCCEEDED|FAILED)|BUILD FAILED" || true
       - name: Meta's CameraAccessTests, unmodified (no parallel clones)
         # Manual runs only: on push it passed 4 of 5 (2026-12-10), the photo test failing as in #331.
         if: github.event_name == 'workflow_dispatch'
