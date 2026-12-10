@@ -29,7 +29,13 @@ jobs:
   ios:
     # Builds the iPhone app and runs the MockDeviceKit tests on a simulator.
     # macOS minutes cost more than Linux ones on private repos.
-    runs-on: macos-26-intel
+    # Both chips side by side: Meta's own reference test failed on Intel (run 14), and Meta's
+    # sample app requires arm64. The arm64 pool is often out of capacity, so don't let it cancel Intel.
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26-intel, macos-26]
+    runs-on: ${{ matrix.runner }}
     # Cap a hung build so it can't burn the free macOS minutes (GitHub's default is 6 hours).
     timeout-minutes: 30
     steps:
@@ -37,6 +43,8 @@ jobs:
       - name: Tools
         run: |
           xcodebuild -version
+          uname -m
+          xcrun simctl list runtimes
           brew install xcodegen
       - name: Generate project
         working-directory: App
