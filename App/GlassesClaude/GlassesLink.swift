@@ -441,8 +441,9 @@ final class MetaGlassesDriver: GlassesDriver {
         if terminal { inputsTerminated = true }
         guard !inputsEnded else {
             // Already counted for this attach, but a terminal error after an activation error the
-            // revival kept (inputs had come up after all) still has to be repaired.
-            if newlyTerminated { scheduleInputsRevival() }
+            // revival kept (inputs had come up after all) still has to be repaired. Under the cap
+            // only; past it, a new stream or photo retries (reviveInputs).
+            if newlyTerminated, inputsFailures <= Self.maxInputsFailures { scheduleInputsRevival() }
             return
         }
         inputsEnded = true
