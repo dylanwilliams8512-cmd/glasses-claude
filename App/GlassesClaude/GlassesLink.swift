@@ -44,6 +44,14 @@ final class MetaGlassesDriver: GlassesDriver {
     private let inputTokens = ListenerTokenBag()
     // Each watcher ends at the first update after the driver is gone (`guard let self`).
     private var watchers: [Task<Void, Never>] = []
+    /// The last SDK events (session, stream, photo states and errors), oldest first, for test
+    /// failure messages and for debugging on real glasses.
+    private(set) var trail: [String] = []
+
+    private func note(_ event: String) {
+        trail.append(event)
+        if trail.count > 40 { trail.removeFirst(trail.count - 40) }
+    }
 
     /// Pass `Wearables.shared` only after `Wearables.configure()` succeeded.
     init(wearables: WearablesInterface) {
@@ -82,7 +90,7 @@ final class MetaGlassesDriver: GlassesDriver {
         let devices = wearables.devices.map { id in
             "\(id):\(wearables.deviceForIdentifier(id).map { "\($0.linkState)" } ?? "gone")"
         }
-        return "registration=\(wearables.registrationState) devices=\(devices) active=\(String(describing: activeDevice))"
+        return "registration=\(wearables.registrationState) devices=\(devices) active=\(String(describing: activeDevice)) trail=\(trail)"
     }
 
     func register() async throws {
@@ -141,19 +149,24 @@ final class MetaGlassesDriver: GlassesDriver {
         newSession.statePublisher.listen { [weak self] state in
             Task { @MainActor in
                 guard let self, self.session === newSession else { return }
+                self.note("session \(state)")
                 self.onEvent?(.session(Self.phase(state)))
             }
         }.store(in: sessionTokens)
         newSession.errorPublisher.listen { [weak self] error in
             let event = Self.event(for: error)
+            let why = "\(error)"
             Task { @MainActor in
                 guard let self, self.session === newSession else { return }
+                self.note("session error \(why)")
                 self.onEvent?(event)
             }
         }.store(in: sessionTokens)
         do {
+            note("session start")
             try newSession.start()
         } catch {
+            note("session start threw \(error)")
             stopSession()
             throw error
         }
@@ -202,19 +215,33 @@ final class MetaGlassesDriver: GlassesDriver {
         guard camera == nil, let session else { return }
         // Smallest stream the SDK offers: it only exists to wake the sensor.
         let config = StreamConfiguration(videoCodec: .hvc1, audioCodec: nil, resolution: .low, frameRate: 7)
-        guard let newCamera = try session.addCamera(config: config) else { throw GlassesError.cameraUnavailable }
+        guard let newCamera = try session.addCamera(config: config) else {
+            note("addCamera returned nil")
+            throw GlassesError.cameraUnavailable
+        }
         camera = newCamera
+        note("camera attached")
 
         newCamera.stream.statePublisher.listen { [weak self] state in
             Task { @MainActor in
                 guard let self, self.camera === newCamera else { return }
+                self.note("stream \(state)")
                 if state == .streaming { newCamera.photo.start() }
+            }
+        }.store(in: cameraTokens)
+
+        newCamera.stream.errorPublisher.listen { [weak self] error in
+            let why = "\(error)"
+            Task { @MainActor in
+                guard let self, self.camera === newCamera else { return }
+                self.note("stream error \(why)")
             }
         }.store(in: cameraTokens)
 
         newCamera.photo.statePublisher.listen { [weak self] state in
             Task { @MainActor in
                 guard let self, self.camera === newCamera else { return }
+                self.note("photo \(state)")
                 switch state {
                 case .started:
                     if !self.streamReleased {
@@ -242,10 +269,12 @@ final class MetaGlassesDriver: GlassesDriver {
             let why = error.description
             Task { @MainActor in
                 guard let self, self.camera === newCamera else { return }
+                self.note("photo error \(why)")
                 self.onEvent?(.photoError(why))
             }
         }.store(in: cameraTokens)
 
+        note("stream start")
         newCamera.stream.start()
     }
 

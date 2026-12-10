@@ -35,6 +35,10 @@ jobs:
           # com.meta.wearables.external.CameraAccess; does the SDK treat that prefix differently?
           sed -i '' 's/com\.example\.glassesclaude/com.meta.wearables.external.glassesclaude/g' project.yml
           grep -n "glassesclaude" project.yml
+          # Meta's HEVC test clip as the mock camera feed (not committed; see MockGlassesTests.setUp).
+          curl -fsSL -o GlassesClaudeTests/plant.mp4 \
+            https://raw.githubusercontent.com/meta/meta-wearables-dat-ios/main/samples/CameraAccess/CameraAccess/TestResources/plant.mp4
+          ls -la GlassesClaudeTests/plant.mp4
           xcodegen generate
           xcodebuild test -project GlassesClaude.xcodeproj -scheme GlassesClaude \
             -destination "id=$DEST" -parallel-testing-enabled NO -collect-test-diagnostics never \

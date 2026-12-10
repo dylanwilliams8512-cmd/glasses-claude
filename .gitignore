@@ -10,3 +10,4 @@ DerivedData/
 *.xcworkspace/xcuserdata/
 .swiftpm/
 *.xcodeproj/
+App/GlassesClaudeTests/plant.mp4

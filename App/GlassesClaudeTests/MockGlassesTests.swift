@@ -36,6 +36,13 @@ final class MockGlassesTests: XCTestCase {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("mock-photo.png")
         try png.write(to: url)
         device.services.camera.setCapturedImage(fileURL: url)
+
+        // The app wakes the camera with a short stream before stills, and a mock stream needs a
+        // video to play. CI downloads Meta's own HEVC test clip (samples/CameraAccess/.../plant.mp4)
+        // into this folder; it isn't committed. Without it, the camera never reports ready.
+        if let clip = Bundle(for: Self.self).url(forResource: "plant", withExtension: "mp4") {
+            device.services.camera.setCameraFeed(fileURL: clip)
+        }
     }
 
     override func tearDown() async throws {
@@ -56,6 +63,7 @@ final class MockGlassesTests: XCTestCase {
     func testConnectsAndTakesAPhoto() async throws {
         let driver = MetaGlassesDriver(wearables: Wearables.shared)
         let link = GlassesController(driver: driver)
+        defer { link.disconnect() }
         try await waitFor("device (\(driver.sdkSnapshot))") { link.hasDevice }
         await link.connect()
         try await waitFor("ready (status \(link.status); \(driver.sdkSnapshot))") { link.status == .ready }
@@ -68,6 +76,7 @@ final class MockGlassesTests: XCTestCase {
     func testDoubleTapTriggersAnAsk() async throws {
         let driver = MetaGlassesDriver(wearables: Wearables.shared)
         let link = GlassesController(driver: driver)
+        defer { link.disconnect() }
         var triggers = 0
         link.onTrigger = { triggers += 1 }
         try await waitFor("device (\(driver.sdkSnapshot))") { link.hasDevice }
@@ -89,6 +98,7 @@ final class MockGlassesTests: XCTestCase {
 
         let driver = MetaGlassesDriver(wearables: Wearables.shared)
         let link = GlassesController(driver: driver)
+        defer { link.disconnect() }
         try await waitFor("device (\(driver.sdkSnapshot))") { link.hasDevice }
         await link.connect()
         try await waitFor("ready (status \(link.status); \(driver.sdkSnapshot))") { link.status == .ready }
