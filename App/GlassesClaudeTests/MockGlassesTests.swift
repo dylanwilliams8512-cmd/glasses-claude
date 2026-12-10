@@ -26,9 +26,10 @@ final class MockGlassesTests: XCTestCase {
         MockDeviceKit.shared.enable()
         let device = try MockDeviceKit.shared.pairGlasses(model: .rayBanMeta)
         glasses = device
+        // Same steps as Meta's CameraAccess test: power on, don, then give the SDK a second to see it.
         device.powerOn()
-        device.unfold()
         device.don()
+        try await Task.sleep(nanoseconds: 1_000_000_000)
 
         // 1x1 PNG as the photo the mock camera returns.
         let png = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="))
