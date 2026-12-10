@@ -20,7 +20,7 @@ final class MockGlassesTests: XCTestCase {
 
     override func setUp() async throws {
         try await super.setUp()
-        // Meta's documented order: configure, then enable the mock. A second test sees alreadyConfigured;
+        // The host app configures the SDK at launch (as Meta's sample does), so alreadyConfigured is normal;
         // anything else means the SDK can't run here, so stop before touching Wearables.shared (it traps).
         do {
             try Wearables.configure()
