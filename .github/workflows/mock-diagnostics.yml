@@ -51,6 +51,26 @@ jobs:
             -only-testing:CameraAccessTests/ViewModelIntegrationTests/testEndingUpdateRequiredSessionClearsRecoveryState \
             CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= 2>&1 \
             | grep -E "error:|Test Case|Executed|TEST (SUCCEEDED|FAILED)|BUILD FAILED" || true
+      - name: Compare what each app bundles and links
+        if: always()
+        run: |
+          dump() {
+            app=$(find ~/Library/Developer/Xcode/DerivedData/$1-*/Build/Products/Debug-iphonesimulator -maxdepth 1 -name "$1.app" | head -1)
+            echo "=== $1: $app"
+            echo "--- files (frameworks, dylibs, plugins)"
+            (cd "$app" && find . \( -name "*.framework" -o -name "*.dylib" -o -name "*.xctest" -o -name "*.appex" \) -maxdepth 4 | sort)
+            for bin in "$app/$1" "$app/$1.debug.dylib" "$app"/PlugIns/*.xctest/*Tests; do
+              [ -f "$bin" ] || continue
+              echo "--- otool -L $(basename "$bin")"
+              otool -L "$bin" | tail -n +2 | grep -v "/System/Library\|/usr/lib" || true
+            done
+            echo "--- Info.plist keys"
+            plutil -p "$app/Info.plist" | grep -E "CFBundleIdentifier|MWDAT|MetaAppID|NSBonjour|UIBackgroundModes" -A2 | head -30
+            echo "--- entitlements"
+            codesign -d --entitlements :- "$app" 2>/dev/null | head -40 || true
+          }
+          dump GlassesClaude
+          dump CameraAccess
       - name: Meta's CameraAccessTests, unmodified (no parallel clones)
         # Manual runs only: on push it passed 4 of 5 (2026-12-10), the photo test failing as in #331.
         if: github.event_name == 'workflow_dispatch'
