@@ -96,10 +96,10 @@ final class MetaGlassesDriver: GlassesDriver {
             }
         }.store(in: sessionTokens)
         newSession.errorPublisher.listen { [weak self] error in
-            let why = error.localizedDescription
+            let event = Self.event(for: error)
             Task { @MainActor in
                 guard let self, self.session === newSession else { return }
-                self.onEvent?(.sessionError(why))
+                self.onEvent?(event)
             }
         }.store(in: sessionTokens)
         do {
@@ -122,6 +122,18 @@ final class MetaGlassesDriver: GlassesDriver {
         session = nil
         streamReleased = false
         ending?.stop()
+    }
+
+    /// Session errors end the session, except the ones Meta documents as nonblocking.
+    /// CHANGELOG 1.1.0: `dwaOutOfStuRange` "adds a nonblocking compatibility warning. Apps can
+    /// continue normally and may show a rate-limited update suggestion."
+    nonisolated private static func event(for error: DeviceSessionError) -> GlassesEvent {
+        switch error {
+        case .dwaOutOfStuRange:
+            return .sessionWarning("An update for your glasses is suggested. Check the Meta AI app when convenient.")
+        default:
+            return .sessionError(error.localizedDescription)
+        }
     }
 
     private static func phase(_ state: DeviceSessionState) -> GlassesSessionPhase {
@@ -171,10 +183,9 @@ final class MetaGlassesDriver: GlassesDriver {
 
         newCamera.photo.photoDataPublisher.listen { [weak self] photoData in
             let bytes = photoData.imageData
-            let takenAt = photoData.timestamp
             Task { @MainActor in
                 guard let self, self.camera === newCamera else { return }
-                self.onEvent?(.photo(bytes, takenAt: takenAt))
+                self.onEvent?(.photo(bytes))
             }
         }.store(in: cameraTokens)
 
@@ -187,6 +198,15 @@ final class MetaGlassesDriver: GlassesDriver {
         }.store(in: cameraTokens)
 
         newCamera.stream.start()
+    }
+
+    /// Stills dropped out (pause, or the camera went idle): wake the sensor with the short stream
+    /// again, exactly as at attach. The stream listener calls `photo.start()` once it streams, and
+    /// the photo listener puts the stream back down when stills are up.
+    func restartCamera() throws {
+        guard let camera else { return try attachCamera() }
+        streamReleased = false
+        camera.stream.start()
     }
 
     func capturePhoto() {

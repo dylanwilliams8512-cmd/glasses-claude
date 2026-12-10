@@ -11,6 +11,11 @@ struct ContentView: View {
                 Section("Glasses") {
                     LabeledContent("Status", value: statusText)
                     LabeledContent("Glasses nearby", value: model.link.hasDevice ? "yes" : "no")
+                    if !model.link.notice.isEmpty {
+                        Text(model.link.notice)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                     if !model.link.lastInput.isEmpty {
                         LabeledContent("Last input", value: model.link.lastInput)
                     }

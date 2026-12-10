@@ -5,13 +5,16 @@ import Observation
 // The iOS app plugs in the real SDK adapter; tests plug in a scripted fake, so every path here
 // (registration, connect, pause, failures, photos, inputs) runs on Linux without glasses.
 //
-// Rules this enforces (each one was a bug in the first version, found in review 2026-12-09):
-// - Any failure ends the session, so "Start session" always works again afterwards.
-// - Connecting has a deadline and can be cancelled.
+// Rules this enforces (each one was a bug found in review, 2026-12-09):
+// - Any session failure ends the session, so "Start session" always works again afterwards.
+//   Warnings Meta calls nonblocking (e.g. dwaOutOfStuRange) are shown, not fatal.
+// - Connecting has a deadline and can be cancelled; a cancelled attempt never starts a session.
 // - A session paused on the glasses (single tap) shows as paused; a photo fails fast instead of
-//   waiting out the photo timeout.
+//   waiting out the photo timeout. When stills drop out, the camera is restarted.
 // - A late `.stopped` or a registration change never overwrites a failure message.
-// - A photo taken for an earlier, timed-out request never answers a newer one.
+// - A photo (or photo error) for an earlier, timed-out request never answers a newer one. This is
+//   decided by counting unanswered requests, not by timestamps: whose clock
+//   `PhotoCaptureData.timestamp` uses is undocumented.
 
 public enum GlassesStatus: Equatable, Sendable {
     case notRegistered, registered, connecting, ready, paused, stopped
@@ -37,12 +40,15 @@ public enum GlassesEvent: Sendable, Equatable {
     case registration(Bool)
     case deviceCount(Int)
     case session(GlassesSessionPhase)
+    /// The session can't go on.
     case sessionError(String)
+    /// Worth showing, but the session carries on (Meta: "nonblocking").
+    case sessionWarning(String)
     /// Stills can be taken.
     case photoReady
     /// The still-photo capability went away.
     case photoStopped
-    case photo(Data, takenAt: Date)
+    case photo(Data)
     case photoError(String)
     case input(GlassesInput)
     case inputError(String)
@@ -63,6 +69,8 @@ public protocol GlassesDriver: AnyObject {
     func stopSession()
     /// Attaches and wakes the camera; `.photoReady` follows once stills work.
     func attachCamera() throws
+    /// Wakes an attached camera again after stills dropped out; `.photoReady` follows.
+    func restartCamera() throws
     /// Attaches touchpad and button inputs.
     func attachInputs() throws
     /// Asks for one still; it arrives as `.photo` or `.photoError`.
@@ -100,29 +108,33 @@ public final class GlassesController {
     public private(set) var isRegistered: Bool
     public private(set) var hasDevice: Bool
     public private(set) var lastInput = ""
+    /// Latest nonblocking warning from the glasses (e.g. "update suggested"), or empty.
+    public private(set) var notice = ""
 
     /// Called on a touchpad double tap or a capture button press.
     @ObservationIgnored public var onTrigger: (() -> Void)?
 
     public let connectTimeout: Duration
     public let photoTimeout: Duration
-    /// How far a photo's capture time may sit before its request and still count as its answer.
-    /// Covers clock skew between phone and glasses; a photo from a request that already timed out
-    /// is at least `photoTimeout` older than the next request.
-    public let photoClockSlack: TimeInterval
+    /// How long an unanswered, timed-out photo request may still claim the next photo that arrives.
+    /// After this it is forgotten, so a request the glasses never answer can't swallow photos forever.
+    public let lateAnswerWindow: TimeInterval
 
     @ObservationIgnored private let driver: GlassesDriver?
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private var inSession = false
+    @ObservationIgnored private var connectAttempt = 0
     @ObservationIgnored private var cameraAttached = false
     @ObservationIgnored private var photoReady = false
     @ObservationIgnored private var deadline: Task<Void, Never>?
     @ObservationIgnored private var pending: PendingPhoto?
     @ObservationIgnored private var nextPhotoID = 0
+    /// When each photo request still waiting for an answer from the glasses was sent, oldest first.
+    /// Includes requests that already timed out on our side.
+    @ObservationIgnored private var unanswered: [Date] = []
 
     private struct PendingPhoto {
         let id: Int
-        let requestedAt: Date
         let continuation: CheckedContinuation<Data, Error>
         let timeout: Task<Void, Never>
     }
@@ -133,7 +145,7 @@ public final class GlassesController {
         now = Date.init
         connectTimeout = .seconds(30)
         photoTimeout = .seconds(15)
-        photoClockSlack = 5
+        lateAnswerWindow = 30
         status = .failed(reason)
         isRegistered = false
         hasDevice = false
@@ -142,13 +154,13 @@ public final class GlassesController {
     public init(driver: GlassesDriver,
                 connectTimeout: Duration = .seconds(30),
                 photoTimeout: Duration = .seconds(15),
-                photoClockSlack: TimeInterval = 5,
+                lateAnswerWindow: TimeInterval = 30,
                 now: @escaping () -> Date = Date.init) {
         self.driver = driver
         self.now = now
         self.connectTimeout = connectTimeout
         self.photoTimeout = photoTimeout
-        self.photoClockSlack = photoClockSlack
+        self.lateAnswerWindow = lateAnswerWindow
         isRegistered = driver.isRegistered
         hasDevice = driver.deviceCount > 0
         status = driver.isRegistered ? .registered : .notRegistered
@@ -173,18 +185,21 @@ public final class GlassesController {
             status = .notRegistered
             return
         }
+        connectAttempt += 1
+        let attempt = connectAttempt
         inSession = true
+        notice = ""
         status = .connecting
         do {
             // No deadline yet: the user may take a while in Meta AI's permission screen.
             let granted = try await driver.ensureCameraPermission()
-            // Cancelled while Meta AI was asking.
-            guard inSession, status == .connecting else { return }
+            // Cancelled (and maybe restarted as a newer attempt) while Meta AI was asking.
+            guard attempt == connectAttempt, inSession, status == .connecting else { return }
             guard granted else { return fail(GlassesError.cameraPermissionDenied.userMessage) }
             try driver.startSession()
             armDeadline()
         } catch {
-            guard inSession else { return }
+            guard attempt == connectAttempt, inSession else { return }
             fail(Self.describe(error))
         }
     }
@@ -212,7 +227,8 @@ public final class GlassesController {
                 guard !Task.isCancelled else { return }
                 self?.resolvePhoto(id: id, with: .failure(GlassesError.photoTimedOut))
             }
-            pending = PendingPhoto(id: id, requestedAt: now(), continuation: continuation, timeout: timeout)
+            pending = PendingPhoto(id: id, continuation: continuation, timeout: timeout)
+            unanswered.append(now())
             driver.capturePhoto()
         }
     }
@@ -238,6 +254,9 @@ public final class GlassesController {
             guard inSession else { return }
             fail(why)
 
+        case .sessionWarning(let why):
+            notice = why
+
         case .photoReady:
             guard inSession else { return }
             photoReady = true
@@ -249,20 +268,21 @@ public final class GlassesController {
         case .photoStopped:
             guard inSession else { return }
             photoReady = false
+            unanswered.removeAll() // a restarted camera won't answer old requests
             failPendingPhoto(GlassesError.notReady)
-            // Give the camera the usual time to come back, then fail with a clear message.
+            // While paused, the restart waits for the resume.
             if status == .ready {
                 status = .connecting
                 armDeadline()
+                restartCamera()
             }
 
-        case .photo(let data, let takenAt):
-            guard let pending else { return }
-            // An answer to an earlier, timed-out request: drop it and keep waiting.
-            guard takenAt >= pending.requestedAt.addingTimeInterval(-photoClockSlack) else { return }
-            resolvePhoto(id: pending.id, with: .success(data))
+        case .photo(let data):
+            guard isAnswerForCurrentRequest() else { return }
+            if let pending { resolvePhoto(id: pending.id, with: .success(data)) }
 
         case .photoError(let why):
+            guard isAnswerForCurrentRequest() else { return }
             failPendingPhoto(GlassesError.photoFailed(why))
 
         case .input(let input):
@@ -286,12 +306,13 @@ public final class GlassesController {
         switch phase {
         case .started:
             if status == .paused {
-                // Resumed. The camera may need a moment to come back.
+                // Resumed. Stills may have dropped out during the pause.
                 if photoReady {
                     status = .ready
                 } else {
                     status = .connecting
                     armDeadline()
+                    restartCamera()
                 }
             }
             guard !cameraAttached, let driver else { return }
@@ -321,6 +342,25 @@ public final class GlassesController {
 
     // MARK: Helpers
 
+    /// Each photo or photo error answers the oldest unanswered request. Only when that is the
+    /// newest request (the one a capture may be waiting on) does it count.
+    private func isAnswerForCurrentRequest() -> Bool {
+        let cutoff = now().addingTimeInterval(-lateAnswerWindow)
+        unanswered.removeAll { $0 < cutoff }
+        guard !unanswered.isEmpty else { return pending != nil }
+        unanswered.removeFirst()
+        return unanswered.isEmpty
+    }
+
+    private func restartCamera() {
+        guard let driver, cameraAttached else { return }
+        do {
+            try driver.restartCamera()
+        } catch {
+            fail(Self.describe(error))
+        }
+    }
+
     private func fail(_ message: String) {
         endSession()
         status = .failed(message)
@@ -334,6 +374,7 @@ public final class GlassesController {
         photoReady = false
         deadline?.cancel()
         deadline = nil
+        unanswered.removeAll()
         failPendingPhoto(GlassesError.notReady)
         if hadSession { driver?.stopSession() }
     }

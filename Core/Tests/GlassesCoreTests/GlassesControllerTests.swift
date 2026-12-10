@@ -14,8 +14,10 @@ final class FakeGlasses: GlassesDriver {
     var startError: Error?
     var attachCameraError: Error?
     var attachInputsError: Error?
-    /// Held open until released, to test cancelling while Meta AI shows its permission screen.
-    var permissionGate: CheckedContinuation<Void, Never>?
+    var restartCameraError: Error?
+    /// Permission waits held open until released, oldest first, to test what happens while Meta AI
+    /// shows its permission screen.
+    var permissionGates: [CheckedContinuation<Void, Never>] = []
     var holdPermission = false
     private(set) var calls: [String] = []
 
@@ -28,8 +30,18 @@ final class FakeGlasses: GlassesDriver {
 
     func ensureCameraPermission() async throws -> Bool {
         calls.append("permission")
-        if holdPermission { await withCheckedContinuation { permissionGate = $0 } }
+        if holdPermission { await withCheckedContinuation { permissionGates.append($0) } }
         return permissionGranted
+    }
+
+    func releaseOldestPermission() {
+        guard !permissionGates.isEmpty else { return }
+        permissionGates.removeFirst().resume()
+    }
+
+    func restartCamera() throws {
+        calls.append("restartCamera")
+        if let restartCameraError { throw restartCameraError }
     }
 
     func startSession() throws {
@@ -129,7 +141,7 @@ final class GlassesControllerTests: XCTestCase {
 
         let capture = Task { try await controller.capturePhoto() }
         try await waitUntil("photo request") { fake.count("capturePhoto") == 1 }
-        fake.send(.photo(Data([1, 2, 3]), takenAt: clock.now))
+        fake.send(.photo(Data([1, 2, 3])))
         let bytes = try await capture.value
         XCTAssertEqual(bytes, Data([1, 2, 3]))
         XCTAssertEqual(fake.count("reviveInputs"), 1, "a photo knocks inputs out; they are re-attached")
@@ -219,12 +231,33 @@ final class GlassesControllerTests: XCTestCase {
         fake.holdPermission = true
         let controller = makeController()
         let connecting = Task { await controller.connect() }
-        try await waitUntil("permission screen") { fake.permissionGate != nil }
+        try await waitUntil("permission screen") { fake.permissionGates.count == 1 }
         controller.disconnect()
-        fake.permissionGate?.resume()
+        fake.releaseOldestPermission()
         await connecting.value
         XCTAssertEqual(fake.count("startSession"), 0)
         XCTAssertEqual(controller.status, .stopped)
+    }
+
+    /// Cancel, then Start again while Meta AI's screen is still up: only the newer attempt may
+    /// start a session, even when the older one's permission answer comes back first.
+    func testCancelThenReconnectDuringPermissionStartsOnlyTheNewAttempt() async throws {
+        fake.holdPermission = true
+        let controller = makeController()
+        let first = Task { await controller.connect() }
+        try await waitUntil("first permission screen") { fake.permissionGates.count == 1 }
+        controller.disconnect()
+        let second = Task { await controller.connect() }
+        try await waitUntil("second permission screen") { fake.permissionGates.count == 2 }
+
+        fake.releaseOldestPermission()
+        await first.value
+        XCTAssertEqual(fake.count("startSession"), 0, "the cancelled attempt starts nothing")
+
+        fake.releaseOldestPermission()
+        await second.value
+        XCTAssertEqual(fake.count("startSession"), 1)
+        XCTAssertEqual(controller.status, .connecting)
     }
 
     func testReadyCancelsTheDeadline() async throws {
@@ -265,14 +298,24 @@ final class GlassesControllerTests: XCTestCase {
         }
     }
 
-    func testResumeWithoutCameraWaitsForIt() async throws {
+    func testResumeWithoutCameraRestartsIt() async throws {
         let controller = await readyController()
         fake.send(.session(.paused))
         fake.send(.photoStopped)
+        XCTAssertEqual(fake.count("restartCamera"), 0, "no restart while paused")
         fake.send(.session(.started))
         XCTAssertEqual(controller.status, .connecting)
+        XCTAssertEqual(fake.count("restartCamera"), 1, "resume wakes the camera again")
         fake.send(.photoReady)
         XCTAssertEqual(controller.status, .ready)
+    }
+
+    func testResumeWithCameraStillUpDoesNotRestartIt() async {
+        let controller = await readyController()
+        fake.send(.session(.paused))
+        fake.send(.session(.started))
+        XCTAssertEqual(controller.status, .ready)
+        XCTAssertEqual(fake.count("restartCamera"), 0)
     }
 
     // MARK: Bug 4: status messages don't overwrite each other
@@ -331,32 +374,61 @@ final class GlassesControllerTests: XCTestCase {
 
     // MARK: Bug 5: a late photo never answers the next question
 
-    func testPhotoFromATimedOutRequestIsDropped() async throws {
-        let controller = await readyController(photoTimeout: .milliseconds(50))
+    /// One capture that times out, the next one asked right after (the realistic gap).
+    private func timeOutOneCapture(_ controller: GlassesController) async {
         do {
             _ = try await controller.capturePhoto()
             XCTFail("expected timeout")
         } catch {
             XCTAssertEqual(error as? GlassesError, .photoTimedOut)
         }
-        let firstAsk = clock.now
+        clock.now = clock.now.addingTimeInterval(16)
+    }
 
-        clock.now = firstAsk.addingTimeInterval(60)
+    func testLatePhotoFromATimedOutRequestIsDropped() async throws {
+        let controller = await readyController(photoTimeout: .milliseconds(50))
+        await timeOutOneCapture(controller)
         let capture = Task { try await controller.capturePhoto() }
         try await waitUntil("second photo request") { fake.count("capturePhoto") == 2 }
-        fake.send(.photo(Data([0xAA]), takenAt: firstAsk.addingTimeInterval(1))) // the late one
-        fake.send(.photo(Data([0xBB]), takenAt: clock.now))
+        fake.send(.photo(Data([0xAA]))) // the late answer to the first request
+        fake.send(.photo(Data([0xBB])))
         let bytes = try await capture.value
         XCTAssertEqual(bytes, Data([0xBB]))
     }
 
-    func testPhotoWithinClockSlackCounts() async throws {
+    func testLatePhotoErrorFromATimedOutRequestIsDropped() async throws {
+        let controller = await readyController(photoTimeout: .milliseconds(50))
+        await timeOutOneCapture(controller)
+        let capture = Task { try await controller.capturePhoto() }
+        try await waitUntil("second photo request") { fake.count("capturePhoto") == 2 }
+        fake.send(.photoError("late failure of the first request"))
+        fake.send(.photo(Data([0xCC])))
+        let bytes = try await capture.value
+        XCTAssertEqual(bytes, Data([0xCC]))
+    }
+
+    /// A request the glasses never answer is forgotten after `lateAnswerWindow`, so it can't
+    /// swallow photos forever.
+    func testUnansweredRequestIsForgottenAfterTheWindow() async throws {
+        let controller = await readyController(photoTimeout: .milliseconds(50))
+        await timeOutOneCapture(controller)
+        clock.now = clock.now.addingTimeInterval(controller.lateAnswerWindow + 1)
+        let capture = Task { try await controller.capturePhoto() }
+        try await waitUntil("second photo request") { fake.count("capturePhoto") == 2 }
+        fake.send(.photo(Data([0xDD])))
+        let bytes = try await capture.value
+        XCTAssertEqual(bytes, Data([0xDD]))
+    }
+
+    func testPhotoWithNoRequestIsIgnored() async throws {
         let controller = await readyController()
+        fake.send(.photo(Data([9])))
+        fake.send(.photoError("stray"))
         let capture = Task { try await controller.capturePhoto() }
         try await waitUntil("photo request") { fake.count("capturePhoto") == 1 }
-        fake.send(.photo(Data([7]), takenAt: clock.now.addingTimeInterval(-2))) // glasses clock 2 s behind
+        fake.send(.photo(Data([10])))
         let bytes = try await capture.value
-        XCTAssertEqual(bytes, Data([7]))
+        XCTAssertEqual(bytes, Data([10]))
     }
 
     func testPhotoErrorFailsTheCapture() async throws {
@@ -383,22 +455,46 @@ final class GlassesControllerTests: XCTestCase {
         } catch {
             XCTAssertEqual(error as? GlassesError, .notReady)
         }
-        fake.send(.photo(Data([1]), takenAt: clock.now))
+        fake.send(.photo(Data([1])))
         _ = try await first.value
     }
 
-    func testCameraDroppingOutRecoversOrFails() async throws {
+    func testCameraDroppingOutIsRestartedOrFails() async throws {
         let controller = await readyController(connectTimeout: .milliseconds(50))
         fake.send(.photoStopped)
         XCTAssertEqual(controller.status, .connecting)
+        XCTAssertEqual(fake.count("restartCamera"), 1)
         fake.send(.photoReady)
         XCTAssertEqual(controller.status, .ready)
 
         fake.send(.photoStopped)
+        XCTAssertEqual(fake.count("restartCamera"), 2)
         try await waitUntil("deadline after camera loss") {
             if case .failed = controller.status { return true }
             return false
         }
+    }
+
+    func testCameraRestartFailureEndsTheSession() async {
+        fake.restartCameraError = GlassesError.cameraUnavailable
+        let controller = await readyController()
+        fake.send(.photoStopped)
+        XCTAssertEqual(controller.status, .failed(GlassesError.cameraUnavailable.userMessage))
+        XCTAssertEqual(fake.count("stopSession"), 1)
+    }
+
+    // MARK: Review 2: nonblocking warnings
+
+    func testSessionWarningIsShownAndTheSessionCarriesOn() async throws {
+        let controller = await readyController()
+        fake.send(.sessionWarning("Update suggested for your glasses."))
+        XCTAssertEqual(controller.status, .ready)
+        XCTAssertEqual(controller.notice, "Update suggested for your glasses.")
+        XCTAssertEqual(fake.count("stopSession"), 0)
+
+        controller.disconnect()
+        await controller.connect()
+        XCTAssertEqual(controller.notice, "", "a new session clears the old notice")
     }
 
     // MARK: Inputs and the unavailable controller
@@ -445,10 +541,9 @@ final class GlassesControllerTests: XCTestCase {
                                    claude: EchoBrain(), speaker: FakeSpeaker(recorder: recorder),
                                    display: FakeDisplay(recorder: recorder))
         let fake = fake!
-        let clock = clock!
         let answering = Task { await pipeline.run(.silent(question: "What is this?", whisper: false)) }
         try await waitUntil("photo request") { fake.count("capturePhoto") == 1 }
-        fake.send(.photo(Data([1, 2, 3, 4]), takenAt: clock.now))
+        fake.send(.photo(Data([1, 2, 3, 4])))
         let outcome = await answering.value
         guard case .answered(let answer) = outcome else { return XCTFail("expected answer, got \(outcome)") }
         XCTAssertEqual(answer.text, "saw 4 bytes: What is this?")
