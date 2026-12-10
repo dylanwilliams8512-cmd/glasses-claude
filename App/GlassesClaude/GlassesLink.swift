@@ -32,6 +32,8 @@ final class MetaGlassesDriver: GlassesDriver {
     private let wearables: WearablesInterface
     private let selector: AutoDeviceSelector
     private var activeDevice: DeviceIdentifier?
+    private var trackedDevices: [DeviceIdentifier: (device: Device, token: any AnyListenerToken)] = [:]
+    private var compatibility: [DeviceIdentifier: Compatibility] = [:]
     private var session: DeviceSession?
     private var camera: MWDATCamera.Camera?
     private var inputs: Inputs?
@@ -52,6 +54,14 @@ final class MetaGlassesDriver: GlassesDriver {
             for await state in wearables.registrationStateStream() {
                 guard let self else { return }
                 self.onEvent?(.registration(state == .registered))
+            }
+        })
+        // Every known device is held with a compatibility listener for as long as it is listed, as
+        // Meta's CameraAccess WearablesViewModel does from app launch.
+        watchers.append(Task { [weak self] in
+            for await devices in wearables.devicesStream() {
+                guard let self else { return }
+                self.track(devices)
             }
         })
         // "Glasses nearby" means the selector has an active device: the one a session would use.
@@ -87,6 +97,38 @@ final class MetaGlassesDriver: GlassesDriver {
     func ensureCameraPermission() async throws -> Bool {
         if try await wearables.checkPermissionStatus(.camera) == .granted { return true }
         return try await wearables.requestPermission(.camera) == .granted
+    }
+
+    // MARK: Devices
+
+    private func track(_ ids: [DeviceIdentifier]) {
+        let listed = Set(ids)
+        trackedDevices = trackedDevices.filter { listed.contains($0.key) }
+        compatibility = compatibility.filter { listed.contains($0.key) }
+        for id in ids where trackedDevices[id] == nil {
+            guard let device = wearables.deviceForIdentifier(id) else { continue }
+            compatibility[id] = device.compatibility()
+            let token = device.addCompatibilityListener { [weak self] value in
+                Task { @MainActor in
+                    guard let self, self.trackedDevices[id] != nil else { return }
+                    self.compatibility[id] = value
+                    self.reportCompatibility()
+                }
+            }
+            trackedDevices[id] = (device, token)
+        }
+        reportCompatibility()
+    }
+
+    private func reportCompatibility() {
+        let values = Array(compatibility.values)
+        if values.contains(.deviceUpdateRequired) {
+            onEvent?(.deviceNotice("Your glasses need a firmware update. Update them in the Meta AI app."))
+        } else if values.contains(.sdkUpdateRequired) {
+            onEvent?(.deviceNotice("This app's glasses SDK is too old for your glasses. The app needs an update."))
+        } else {
+            onEvent?(.deviceNotice(nil))
+        }
     }
 
     // MARK: Session

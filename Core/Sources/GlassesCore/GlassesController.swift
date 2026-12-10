@@ -46,6 +46,8 @@ public enum GlassesEvent: Sendable, Equatable {
     case sessionError(String)
     /// Worth showing, but the session carries on (Meta: "nonblocking").
     case sessionWarning(String)
+    /// About the glasses themselves, session or not (e.g. firmware update required); nil clears it.
+    case deviceNotice(String?)
     /// Stills can be taken.
     case photoReady
     /// The still-photo capability went away.
@@ -112,6 +114,8 @@ public final class GlassesController {
     public private(set) var lastInput = ""
     /// Latest nonblocking warning from the glasses (e.g. "update suggested"), or empty.
     public private(set) var notice = ""
+    /// Standing notice about the glasses themselves (e.g. firmware update required), or empty.
+    public private(set) var deviceNotice = ""
 
     /// Called on a touchpad double tap or a capture button press.
     @ObservationIgnored public var onTrigger: (() -> Void)?
@@ -268,6 +272,9 @@ public final class GlassesController {
         case .sessionWarning(let why):
             guard inSession else { return }
             notice = why
+
+        case .deviceNotice(let what):
+            deviceNotice = what ?? ""
 
         case .photoReady:
             guard inSession else { return }

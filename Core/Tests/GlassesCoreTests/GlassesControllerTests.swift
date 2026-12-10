@@ -525,6 +525,17 @@ final class GlassesControllerTests: XCTestCase {
         XCTAssertEqual(controller.status, .ready)
     }
 
+    func testDeviceNoticeShowsWithOrWithoutASessionAndClears() async {
+        let controller = makeController()
+        fake.send(.deviceNotice("Your glasses need a firmware update in Meta AI."))
+        XCTAssertEqual(controller.deviceNotice, "Your glasses need a firmware update in Meta AI.")
+        await controller.connect()
+        XCTAssertEqual(controller.deviceNotice, "Your glasses need a firmware update in Meta AI.",
+                       "a new session doesn't hide a standing device notice")
+        fake.send(.deviceNotice(nil))
+        XCTAssertEqual(controller.deviceNotice, "")
+    }
+
     func testWarningAfterTheSessionEndedIsIgnored() async {
         let controller = await readyController()
         controller.disconnect()

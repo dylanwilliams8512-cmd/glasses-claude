@@ -14,24 +14,17 @@ struct GlassesClaudeApp: App {
             // Configure at launch, test host included, as Meta's CameraAccess does: with the SDK
             // configured later by the test instead, mock glasses never connected (CI runs 8-17),
             // while Meta's sample passed on the same runner (mock-diagnostics, 2026-12-10).
+            // The test host gets the same live driver as the real app: Meta's sample watches devices
+            // from launch, before any test pairs mock glasses.
             try Wearables.configure()
-            if Self.isUnitTestHost {
-                // The tests build their own controller and driver against MockDeviceKit.
-                link = GlassesController(unavailable: "Running as a test host.")
-            } else {
-                let metaDriver = MetaGlassesDriver(wearables: Wearables.shared)
-                driver = metaDriver
-                link = GlassesController(driver: metaDriver)
-            }
+            let metaDriver = MetaGlassesDriver(wearables: Wearables.shared)
+            driver = metaDriver
+            link = GlassesController(driver: metaDriver)
         } catch {
             NSLog("[GlassesClaude] Wearables.configure failed: \(error)")
             link = GlassesController(unavailable: "Glasses SDK didn't start (\(error)). Reinstall the app or update Meta AI.")
         }
         _model = State(wrappedValue: AppModel(link: link, driver: driver))
-    }
-
-    private static var isUnitTestHost: Bool {
-        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     }
 
     var body: some Scene {
