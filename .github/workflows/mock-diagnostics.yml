@@ -31,6 +31,10 @@ jobs:
       - name: Our MockDeviceKit tests (no parallel clones)
         working-directory: App
         run: |
+          # Experiment (2026-12-10): Meta's sample, whose mock glasses connect here, has bundle ID
+          # com.meta.wearables.external.CameraAccess; does the SDK treat that prefix differently?
+          sed -i '' 's/com\.example\.glassesclaude/com.meta.wearables.external.glassesclaude/g' project.yml
+          grep -n "glassesclaude" project.yml
           xcodegen generate
           xcodebuild test -project GlassesClaude.xcodeproj -scheme GlassesClaude \
             -destination "id=$DEST" -parallel-testing-enabled NO -collect-test-diagnostics never \
