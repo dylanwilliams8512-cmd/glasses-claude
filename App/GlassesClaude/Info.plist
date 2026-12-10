@@ -34,10 +34,12 @@
 		</dict>
 	</array>
 
-	<!-- DAT config, written exactly as in Meta's CameraAccess sample (build-setting placeholders; empty
-	     when unset, as in CI). Being matched while finding why MockDeviceKit wouldn't connect; the
-	     earlier form was MetaAppID "0" (Developer Mode, per Meta's getting-started guide) with no
-	     ClientToken/TeamID. Revisit once the mock connects. -->
+	<!-- DAT config, as in Meta's CameraAccess sample: build-setting placeholders, empty when unset.
+	     Meta's README: Developer Mode (turned on in the Meta AI app) needs no credentials; set
+	     META_APP_ID and CLIENT_TOKEN for other release channels. Watch on a device build: TeamID fills
+	     from DEVELOPMENT_TEAM while ClientToken stays empty, which MWDATCore may log as "Partial
+	     attestation configuration detected"; if registration fails, blank TeamID. -->
+
 	<key>MWDAT</key>
 	<dict>
 		<key>AppLinkURLScheme</key>
@@ -50,11 +52,11 @@
 		<string>$(DEVELOPMENT_TEAM)</string>
 	</dict>
 
-	<!-- Link keys copied exactly from Meta's CameraAccess sample (main, SDK 1.1.1). MockDeviceKit
-	     runs the same Info.plist link-availability check as real glasses (CHANGELOG 0.9.0). Meta's
-	     unmodified sample connects the mock glasses on the CI runner while our app, with extra
-	     ExternalAccessory and WiFiAware keys and a different Bonjour name, never did (2026-12-10).
-	     Side effect: iOS asks once for Local Network permission. -->
+	<!-- Link keys copied from Meta's CameraAccess sample (main, SDK 1.1.1). MWDATCore checks Info.plist
+	     keys per link level, with fallback, and MockDeviceKit runs the same check as real glasses
+	     (CHANGELOG 0.9.0). The earlier variants (ExternalAccessory, WiFiAware, _meta-datax Bonjour) were
+	     never actually tested: XcodeGen was regenerating this file until 49ae0c3. Add ExternalAccessory
+	     back only if real glasses report a missing link level. Side effect: one Local Network prompt. -->
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Lets your phone find and connect to your glasses over Wi-Fi.</string>
 	<key>NSBonjourServices</key>

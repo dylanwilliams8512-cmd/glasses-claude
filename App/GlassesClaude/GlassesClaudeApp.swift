@@ -2,29 +2,18 @@ import GlassesCore
 import MWDATCore
 import Observation
 import SwiftUI
-#if DEBUG
-import MWDATMockDevice
-#endif
 
 @main
 struct GlassesClaudeApp: App {
     @State private var model: AppModel
 
     init() {
-        #if DEBUG
-        // Meta's CameraAccess creates MockDeviceKit.shared in a stored property, which Swift sets up
-        // before init() runs, so before Wearables.configure(). Our test steps connect mock glasses
-        // inside Meta's app but not ours (transplant, 2026-12-10); testing whether this order is why.
-        _ = MockDeviceKit.shared
-        #endif
         let link: GlassesController
         var driver: MetaGlassesDriver?
         do {
-            // Configure at launch, test host included, as Meta's CameraAccess does: with the SDK
-            // configured later by the test instead, mock glasses never connected (CI runs 8-17),
-            // while Meta's sample passed on the same runner (mock-diagnostics, 2026-12-10).
-            // The test host gets the same live driver as the real app: Meta's sample watches devices
-            // from launch, before any test pairs mock glasses.
+            // Configure at launch, test host included, as Meta's CameraAccess does; the test host
+            // runs the same live driver as the real app. (The mock glasses' long failure to connect
+            // was Info.plist never shipping, fixed in 49ae0c3, not this order.)
             try Wearables.configure()
             let metaDriver = MetaGlassesDriver(wearables: Wearables.shared)
             driver = metaDriver

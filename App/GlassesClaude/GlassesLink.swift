@@ -18,12 +18,11 @@ import MWDATInputs
 // Every SDK callback checks that it still belongs to the current session or camera (`===`), so a late
 // event from an ended session can never touch a newer one.
 //
-// Device choice is Meta's CameraAccess pattern exactly: ONE AutoDeviceSelector for the driver's
-// lifetime, its `activeDeviceStream()` listened to from the start, and sessions created from that same
-// selector. With a SpecificDeviceSelector instead (or the selector's `activeDevice` read without
-// listening to the stream), MockDeviceKit glasses stayed `disconnected` and every session failed
-// ("All discovered devices are powered off or disconnected"), while Meta's sample connected on the
-// same CI runner (CI runs 8-17 and mock-diagnostics, 2026-12-09/10).
+// Device choice is Meta's CameraAccess pattern: ONE AutoDeviceSelector for the driver's lifetime, its
+// `activeDeviceStream()` listened to from the start, and sessions created from that same selector.
+// Kept for parity with Meta's sample. (The long "disconnected" failure in CI was the Info.plist never
+// shipping, fixed in 49ae0c3; with it fixed this path passes the MockDeviceKit tests.)
+// The camera and inputs order follows Meta's BirdSpotter: inputs attach at the first `.streaming`.
 
 @MainActor
 final class MetaGlassesDriver: GlassesDriver {
@@ -42,6 +41,10 @@ final class MetaGlassesDriver: GlassesDriver {
     /// The controller asked for inputs; they attach at the first `.streaming` (see attachInputs).
     private var inputsWanted = false
     private var hasStreamed = false
+    private var inputsHasActivated = false
+    private var inputsRevival: Task<Void, Never>?
+    /// A still was asked for and hasn't arrived or failed yet.
+    private var photoPending = false
     private let sessionTokens = ListenerTokenBag()
     private let cameraTokens = ListenerTokenBag()
     private let inputTokens = ListenerTokenBag()
@@ -188,6 +191,10 @@ final class MetaGlassesDriver: GlassesDriver {
         streamReleased = false
         inputsWanted = false
         hasStreamed = false
+        inputsHasActivated = false
+        inputsRevival?.cancel()
+        inputsRevival = nil
+        photoPending = false
         ending?.stop()
     }
 
@@ -279,6 +286,7 @@ final class MetaGlassesDriver: GlassesDriver {
             let bytes = photoData.imageData
             Task { @MainActor in
                 guard let self, self.camera === newCamera else { return }
+                self.photoPending = false
                 self.onEvent?(.photo(bytes))
             }
         }.store(in: cameraTokens)
@@ -288,6 +296,7 @@ final class MetaGlassesDriver: GlassesDriver {
             Task { @MainActor in
                 guard let self, self.camera === newCamera else { return }
                 self.note("photo error \(why)")
+                self.photoPending = false
                 self.onEvent?(.photoError(why))
             }
         }.store(in: cameraTokens)
@@ -306,6 +315,7 @@ final class MetaGlassesDriver: GlassesDriver {
     }
 
     func capturePhoto() {
+        photoPending = true
         camera?.photo.capturePhoto(resolution: .large, quality: .medium)
     }
 
@@ -337,12 +347,27 @@ final class MetaGlassesDriver: GlassesDriver {
         guard let attached = try session.addInputs(configuration: configuration) else { return }
         note("inputs attached")
         inputs = attached
+        inputsHasActivated = false
         inputsDrain = Task { [weak self] in
             for await event in attached.events {
                 guard let self, self.inputs === attached else { return }
                 self.onEvent?(.input(Self.input(event)))
             }
         }
+        // BirdSpotter: only inputs that were active and then went inactive are re-attached.
+        // `inactive` is also the state they are born in; acting on that would tear down
+        // inputs that are still coming up.
+        attached.statePublisher.listen { [weak self] state in
+            Task { @MainActor in
+                guard let self, self.inputs === attached else { return }
+                self.note("inputs \(state)")
+                switch state {
+                case .active: self.inputsHasActivated = true
+                case .inactive where self.inputsHasActivated: self.scheduleInputsRevival()
+                default: break
+                }
+            }
+        }.store(in: inputTokens)
         attached.errorPublisher.listen { [weak self] error in
             let why = error.description
             Task { @MainActor in
@@ -352,17 +377,40 @@ final class MetaGlassesDriver: GlassesDriver {
         }.store(in: inputTokens)
     }
 
-    /// Re-adds inputs after a photo. Also a retry: if an earlier attach failed, this tries again.
+    /// Called after every photo and on resume. Inputs that are up are left alone: a photo can take
+    /// them down, and their own state listener brings them back when it does (removing live inputs
+    /// after a photo broke the touchpad on the mock, 2026-12-10). If an earlier attach failed and
+    /// there are none, this is the retry.
     func reviveInputs() {
-        guard let session, inputsWanted, hasStreamed else { return }
-        if inputs != nil {
-            inputsDrain?.cancel()
-            inputsDrain = nil
-            inputTokens.clear()
-            inputs = nil
-            try? session.removeInputs()
+        guard session != nil, inputsWanted, hasStreamed else { return }
+        if let inputs {
+            if inputsHasActivated, inputs.state == .inactive { scheduleInputsRevival() }
+        } else {
+            attachInputsNow()
         }
-        attachInputsNow()
+    }
+
+    /// Re-attaches inputs that went quiet, once any photo in flight has finished crossing (a still
+    /// uses the transfer channel that took them down; swapping them mid-crossing fails). BirdSpotter.
+    private func scheduleInputsRevival() {
+        guard inputsRevival == nil, let dead = inputs else { return }
+        inputsRevival = Task { [weak self] in
+            var waited = 0
+            repeat {
+                try? await Task.sleep(for: .milliseconds(300))
+                waited += 1
+            } while self?.photoPending == true && waited < 50 && !Task.isCancelled
+            guard let self, !Task.isCancelled else { return }
+            self.inputsRevival = nil
+            guard let session = self.session, self.inputs === dead else { return }
+            self.note("inputs went quiet; attaching again")
+            self.inputsDrain?.cancel()
+            self.inputsDrain = nil
+            self.inputTokens.clear()
+            self.inputs = nil
+            try? session.removeInputs()
+            self.attachInputsNow()
+        }
     }
 
     private static func input(_ event: InputEvent) -> GlassesInput {
