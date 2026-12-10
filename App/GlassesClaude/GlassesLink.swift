@@ -352,13 +352,16 @@ final class MetaGlassesDriver: GlassesDriver {
         }.store(in: inputTokens)
     }
 
+    /// Re-adds inputs after a photo. Also a retry: if an earlier attach failed, this tries again.
     func reviveInputs() {
-        guard let session, inputs != nil else { return }
-        inputsDrain?.cancel()
-        inputsDrain = nil
-        inputTokens.clear()
-        inputs = nil
-        try? session.removeInputs()
+        guard let session, inputsWanted, hasStreamed else { return }
+        if inputs != nil {
+            inputsDrain?.cancel()
+            inputsDrain = nil
+            inputTokens.clear()
+            inputs = nil
+            try? session.removeInputs()
+        }
         attachInputsNow()
     }
 

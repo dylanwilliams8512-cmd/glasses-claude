@@ -325,7 +325,9 @@ public final class GlassesController {
         switch phase {
         case .started:
             if status == .paused {
-                // Resumed. Stills may have dropped out during the pause.
+                // Resumed. Inputs may not survive a pause, so re-add them (the driver retries a
+                // failed attach the same way). Stills may have dropped out too.
+                driver?.reviveInputs()
                 if photoReady {
                     status = .ready
                 } else {

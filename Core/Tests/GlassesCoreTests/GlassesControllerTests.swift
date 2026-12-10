@@ -310,6 +310,15 @@ final class GlassesControllerTests: XCTestCase {
         XCTAssertEqual(controller.status, .ready)
     }
 
+    func testResumeRevivesInputs() async {
+        let controller = await readyController()
+        let before = fake.count("reviveInputs")
+        fake.send(.session(.paused))
+        fake.send(.session(.started))
+        XCTAssertEqual(controller.status, .ready)
+        XCTAssertEqual(fake.count("reviveInputs"), before + 1, "inputs re-added after a resume")
+    }
+
     func testResumeWithCameraStillUpDoesNotRestartIt() async {
         let controller = await readyController()
         fake.send(.session(.paused))

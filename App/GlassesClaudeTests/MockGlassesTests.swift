@@ -90,6 +90,23 @@ final class MockGlassesTests: XCTestCase {
         try await waitFor("trigger") { triggers == 1 }
     }
 
+    /// A photo knocks the inputs capability out and the driver re-adds it (with the wake-up stream
+    /// already stopped). The trigger must still work after a photo.
+    func testDoubleTapStillWorksAfterAPhoto() async throws {
+        let driver = MetaGlassesDriver(wearables: Wearables.shared)
+        let link = GlassesController(driver: driver)
+        defer { link.disconnect() }
+        var triggers = 0
+        link.onTrigger = { triggers += 1 }
+        try await waitFor("device (\(driver.sdkSnapshot))") { link.hasDevice }
+        await link.connect()
+        try await waitFor("ready (status \(link.status); \(driver.sdkSnapshot))") { link.status == .ready }
+
+        _ = try await link.capturePhoto()
+        glasses?.services.input.select(source: .captouch)
+        try await waitFor("trigger after a photo (\(driver.sdkSnapshot))") { triggers == 1 }
+    }
+
     func testFullAskThroughMockGlassesWithFakeBrain() async throws {
         struct EchoBrain: ClaudeAsking {
             func ask(question: String, image: ImageInput?, silent: Bool) async throws -> ClaudeAnswer {
