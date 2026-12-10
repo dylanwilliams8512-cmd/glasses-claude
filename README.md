@@ -55,21 +55,21 @@ Needs Node 18+ and Claude Code logged in on that PC. On Windows PowerShell, set 
   - `GlassesController`: the glasses connection state machine (registration, connect with deadline and cancel, pause, failures, stale-photo guard), with Meta's SDK behind the `GlassesDriver` protocol. Tested on Linux against `FakeGlasses`.
 - `App/`: the SwiftUI iOS app (XcodeGen `project.yml`, MockDeviceKit tests in `GlassesClaudeTests`). Real adapters: `MetaGlassesDriver` (the DAT session, camera and inputs, translated into `GlassesEvent`s), the HFP mic plus SFSpeechRecognizer, AVSpeechSynthesizer, Keychain storage for the relay token, and a settings screen.
 
-## Status (2026-12-09)
+## Status (2026-12-10)
 
 | Piece | State |
 |---|---|
 | Relay server | **Working.** 14/14 tests. Live through real Claude Code: ~3.8 s per photo question; reads outside the photo folder are blocked. |
-| Swift core (RelayClient, ClaudeClient, pipeline, cost, GlassesController) | **Compiled and tested** on Swift 6.4.3 (WSL Ubuntu) and in CI: 65 tests, 0 failures (2 live tests skipped unless enabled). |
+| Swift core (RelayClient, ClaudeClient, pipeline, cost, GlassesController) | **Compiled and tested** on Swift 6.4.3 (WSL Ubuntu) and in CI: 76 tests, 0 failures (2 live tests skipped unless enabled). |
 | Full chain, minus glasses | **Working.** Swift pipeline, then relay, then real Claude Code, then answer: 4.3 s (`RelayClientTests.testLiveRelayFullPipeline`). |
 | iPhone app (`App/`) | **Compiles** on GitHub's macOS runner (Xcode 26.6, iOS simulator), every push. Not yet run on a phone. |
-| MockDeviceKit tests (`App/GlassesClaudeTests`) | Compile, but **not run in CI**: Meta's mock glasses never connect on GitHub's macOS 26 runners (Intel and arm64), and Meta's own unmodified CameraAccess sample test fails there too (2026-12-09, CI runs 14-17). |
+| MockDeviceKit tests (`App/GlassesClaudeTests`) | **Mock glasses connect** since 2026-12-10 (fix 49ae0c3: XcodeGen's `info:` block had been regenerating Info.plist, so the app never shipped its MWDAT config). Run by the `mock-diagnostics` workflow on `App/**` pushes; not yet back in the main `tests` workflow. Camera/photo path in progress. |
 | CI | Green path: Linux (Swift core, relay) plus a macOS build-for-testing of the app. Repo is public, so macOS minutes are free. |
 | Real glasses | Missing hardware. Also needs a verified Meta developer account, a way to install the app, and Tailscale. |
 
 ## Known risks to check on real glasses
 - **Installing on iOS 27:** SideStore (refreshes on the phone) was last reported working on iOS 26.5; nothing found for iOS 27. Fallback: AltStore with AltServer on the dorm PC, refreshing over Wi-Fi or a USB cable every 7 days.
-- **Transport:** Bluetooth Classic is the expected camera path, because the SoftAP Wi-Fi path needs the Hotspot entitlement (paid Apple account only). MWDATCore 1.1.0 checks Info.plist link keys per link level (`NSLocalNetworkUsageDescription`, `NSBonjourServices` `_meta-datax._tcp`, `WiFiAwareServices`, plus the Bluetooth ones), skipping a level whose keys are missing; the app declares them so the higher levels stay available. Cost: one Local Network permission prompt. Unverified on hardware.
+- **Transport:** MWDATCore 1.1.0 checks Info.plist keys per link level, with fallback. The app ships the same link keys as Meta's CameraAccess sample (`NSLocalNetworkUsageDescription`, `NSBonjourServices` `_bonjour._tcp`, Bluetooth background modes). Wi-Fi links likely need the Hotspot and Wi-Fi-info entitlements, which a free Apple ID can't sign, so a free-account build is probably Bluetooth-only (unverified on hardware). Cost of the keys: one Local Network permission prompt.
 - **Camera warm-up:** the camera is woken with a short stream, so the LED shows briefly at session start. After that, single photos only.
 - **Inputs after a photo:** per Meta's BirdSpotter, a photo drops the inputs capability. The app re-attaches it after every photo.
 - **Mic and photos:** photo first, then mic (issue #260). Mic released before the next photo.

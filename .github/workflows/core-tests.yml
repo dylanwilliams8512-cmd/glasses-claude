@@ -27,10 +27,10 @@ jobs:
         # A bare directory isn't a test path on Node 22; use a glob.
         run: node --test "test/*.test.mjs"
   ios:
-    # Builds the iPhone app and compiles its MockDeviceKit tests, but doesn't run them: Meta's
-    # mock glasses never connect on GitHub's macOS 26 runners (Intel and arm64), and Meta's own
-    # unmodified CameraAccess sample test fails there too (CI runs 14-17, 2026-12-09). Switch back
-    # to `xcodebuild test` with an iOS 26 simulator destination once Meta fixes it.
+    # Builds the iPhone app and compiles its MockDeviceKit tests. They run in the mock-diagnostics
+    # workflow while the camera path is finished; they move back here (xcodebuild test) once green.
+    # The mock glasses never connected before 2026-12-10 because XcodeGen's `info:` block was
+    # regenerating Info.plist (fixed in 49ae0c3), not because of the runners.
     runs-on: macos-26-intel
     # Cap a hung build (GitHub's default is 6 hours).
     timeout-minutes: 30
