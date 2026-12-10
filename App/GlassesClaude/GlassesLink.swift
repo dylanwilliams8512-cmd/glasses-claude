@@ -17,12 +17,21 @@ import MWDATInputs
 //
 // Every SDK callback checks that it still belongs to the current session or camera (`===`), so a late
 // event from an ended session can never touch a newer one.
+//
+// Device choice is Meta's CameraAccess pattern exactly: ONE AutoDeviceSelector for the driver's
+// lifetime, its `activeDeviceStream()` listened to from the start, and sessions created from that same
+// selector. With a SpecificDeviceSelector instead (or the selector's `activeDevice` read without
+// listening to the stream), MockDeviceKit glasses stayed `disconnected` and every session failed
+// ("All discovered devices are powered off or disconnected"), while Meta's sample connected on the
+// same CI runner (CI runs 8-17 and mock-diagnostics, 2026-12-09/10).
 
 @MainActor
 final class MetaGlassesDriver: GlassesDriver {
     var onEvent: ((GlassesEvent) -> Void)?
 
     private let wearables: WearablesInterface
+    private let selector: AutoDeviceSelector
+    private var activeDevice: DeviceIdentifier?
     private var session: DeviceSession?
     private var camera: MWDATCamera.Camera?
     private var inputs: Inputs?
@@ -37,29 +46,33 @@ final class MetaGlassesDriver: GlassesDriver {
     /// Pass `Wearables.shared` only after `Wearables.configure()` succeeded.
     init(wearables: WearablesInterface) {
         self.wearables = wearables
+        let selector = AutoDeviceSelector(wearables: wearables)
+        self.selector = selector
         watchers.append(Task { [weak self] in
             for await state in wearables.registrationStateStream() {
                 guard let self else { return }
                 self.onEvent?(.registration(state == .registered))
             }
         })
+        // "Glasses nearby" means the selector has an active device: the one a session would use.
         watchers.append(Task { [weak self] in
-            for await devices in wearables.devicesStream() {
+            for await device in selector.activeDeviceStream() {
                 guard let self else { return }
-                self.onEvent?(.deviceCount(devices.count))
+                self.activeDevice = device
+                self.onEvent?(.deviceCount(device == nil ? 0 : 1))
             }
         })
     }
 
     var isRegistered: Bool { wearables.registrationState == .registered }
-    var deviceCount: Int { wearables.devices.count }
+    var deviceCount: Int { activeDevice == nil ? 0 : 1 }
 
     /// What the SDK reports right now, for test failure messages and support.
     var sdkSnapshot: String {
         let devices = wearables.devices.map { id in
             "\(id):\(wearables.deviceForIdentifier(id).map { "\($0.linkState)" } ?? "gone")"
         }
-        return "registration=\(wearables.registrationState) devices=\(devices) pick=\(String(describing: pickDevice()))"
+        return "registration=\(wearables.registrationState) devices=\(devices) active=\(String(describing: activeDevice))"
     }
 
     func register() async throws {
@@ -76,18 +89,12 @@ final class MetaGlassesDriver: GlassesDriver {
         return try await wearables.requestPermission(.camera) == .granted
     }
 
-    /// Meta's documented AutoDeviceSelector rule, done here: first connected device, else the first one.
-    private func pickDevice() -> DeviceIdentifier? {
-        let ids = wearables.devices
-        return ids.first { wearables.deviceForIdentifier($0)?.linkState == .connected } ?? ids.first
-    }
-
     // MARK: Session
 
     func startSession() throws {
         guard session == nil else { return }
-        guard let device = pickDevice() else { throw GlassesError.noGlasses }
-        let newSession = try wearables.createSession(deviceSelector: SpecificDeviceSelector(device: device))
+        guard !wearables.devices.isEmpty else { throw GlassesError.noGlasses }
+        let newSession = try wearables.createSession(deviceSelector: selector)
         session = newSession
         newSession.statePublisher.listen { [weak self] state in
             Task { @MainActor in
